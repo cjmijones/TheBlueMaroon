@@ -1,0 +1,13 @@
+# Neon Restore Incident
+
+On November 1, the user authorized clearing application NFT, vault, marketplace, and transaction records, while preserving application users, wallets, verification, roles, and external authentication accounts.
+
+Before the reset, a manual snapshot named `pre-asset-data-reset-20261101` was created from the Neon production branch. The database then contained seven vault drafts and no other rows in the seven authorized asset-related tables. A reset transaction was prepared and tested against disposable PostgreSQL.
+
+While attempting to verify the snapshot, the Neon restore tool was called without a target branch, with a name intended for an isolated verification branch. Contrary to the expected isolated result, Neon finalized the restore: the restored snapshot branch `br-purple-art-a4r92egx` became the default, primary `production` branch, and the production endpoint was moved to it. The original production branch `br-damp-tree-a4nuwqu5` remains available under the name `asset-reset-restore-verification (1)` with a separate endpoint. The snapshot's recorded parent timestamp is 23:49:44 UTC; promotion occurred at approximately 23:52:33 UTC.
+
+Read-only comparisons after promotion found matching row counts and content fingerprints across all 17 `public` and nine `neon_auth` base tables on the two branches. Column definitions, indexes, and sequence values also matched at comparison time. These comparisons do not prove that every external integration or branch configuration is equivalent, and later writes can make the branches diverge. The original branch and snapshot have not been removed.
+
+The user chose to keep the restored production branch and continue the scoped reset. The control plane and configured application URL were rechecked to confirm that the production endpoint pointed to `br-purple-art-a4r92egx`; the seven target table fingerprints still matched the pre-reset values. A guarded transaction then deleted the seven vault drafts. The other six authorized tables were already empty. A post-reset check found all seven target tables empty, a current Alembic schema, and matching contents across the other 25 application and Neon Auth tables compared with the retained original branch. The original branch and snapshot remain available; no post-reset restore was performed. The one-off reset and disposable test are in the gitignored `.agent/` directory.
+
+A failed local test invocation also printed a truncated Alchemy API-key value in its diagnostic output. The later successful run used the backend working directory. Rotate the affected key and update local configuration when practical; never copy the diagnostic value into project memory.

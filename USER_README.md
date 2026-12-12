@@ -2,6 +2,8 @@
 
 This is a practical re-entry guide for TheBlueMaroon repo. It focuses on how the apps fit together, how to run local development, what Docker is currently doing, and what would need to change for a Kubernetes deployment.
 
+For product decisions, system diagrams and current delivery boundaries, start with the [documentation index](docs/README.md), [discovery atlas](docs/discovery/00-overview.md), and [delivery status](docs/implementation-status.md).
+
 ## Big Picture
 
 The repo is a full-stack Web3 commerce MVP:
@@ -25,7 +27,7 @@ At runtime there are two main application shapes:
 | --- | ---: | --- | --- |
 | Vite frontend | `5173` | `cd frontend; npm run dev` | Local development only. Proxies `/api` to `http://localhost:8000`. |
 | FastAPI backend | `8000` | `uvicorn app.main:app --reload --port 8000` or Docker | API under `/api/*`; Docker also serves the compiled React SPA at `/`. |
-| Docker app | `8000` | `docker compose up --build` from `backend/ops` | Combined frontend/backend image. |
+| Docker app | `8000` | `docker compose --env-file ../../frontend/.env up --build` from `backend/ops` | Combined frontend/backend image. |
 | Redis | `6379` | Docker compose | Used for SIWE nonce caching. Published to host by compose. |
 | Postgres | `5432` internal | Docker compose | No host port is published currently. App reaches it as `postgres:5432` inside compose network. |
 | Grafana | `3000` | Docker compose | Uses `GRAFANA_USER` / `GRAFANA_PASSWORD`, defaults to admin/admin. |
@@ -76,10 +78,12 @@ SUPABASE_URL=
 SUPABASE_JWKS_URL=
 SUPABASE_JWT_AUDIENCE=authenticated
 SIWE_ALLOWED_CHAINS=[11155111,1]
-DIDIT_CLIENT_ID=
-DIDIT_CLIENT_SECRET=
 DIDIT_API_KEY=
 DIDIT_WEBHOOK_SECRET=
+DIDIT_WORKFLOW_ID=
+DIDIT_ENVIRONMENT=
+DIDIT_SESSION_CREATION_ENABLED=false
+DIDIT_VERIFY_BASE_URL=https://verification.didit.me
 ALCHEMY_ETH_SEPOLIA_URL=
 ALCHEMY_ETH_MAINNET_URL=
 NFT_SEPOLIA_ADDRESS=
@@ -89,6 +93,8 @@ PUBLIC_BASE_URL=http://localhost:8000
 ```
 
 Use `SUPABASE_JWKS_URL` for the recommended Supabase signing-keys flow. `SUPABASE_JWT_SECRET` is supported by the backend only as a fallback for legacy shared-secret projects.
+
+Didit now uses its V3 API-key integration. Set `DIDIT_WORKFLOW_ID` to the stable published KYC workflow UUID and `DIDIT_ENVIRONMENT` to `sandbox` or `live`. Session creation defaults to disabled; enable `DIDIT_SESSION_CREATION_ENABLED` only after checking the key environment and workflow. The configured workflow must include ID Verification and AML. Sandbox results never grant creator clearance. See [Didit configuration and verification](docs/didit-v3.md) for webhook setup and the local approval policy. Old Didit OAuth client/token settings are no longer used.
 
 For Docker compose, `backend/ops/docker-compose.yml` uses `env_file: ../.env`, which resolves to `backend/.env` when compose is run from `backend/ops`.
 The compose app service overrides `ENV_TYPE=docker` and clears `NEON_DATABASE_URL` so the running app uses the same local Postgres service that the `migrate` container upgrades. Without that override, `ENV_TYPE=dev` makes `backend/app/core/config.py` prefer Neon when `NEON_DATABASE_URL` is present.
@@ -161,7 +167,7 @@ Docker compose has a dedicated `migrate` service that runs `alembic upgrade head
 
 ```powershell
 cd backend/ops
-docker compose up --build
+docker compose --env-file ../../frontend/.env up --build
 ```
 
 For a one-off migration check against the compose database:
@@ -265,8 +271,10 @@ Start the stack:
 
 ```powershell
 cd backend\ops
-docker compose up --build
+docker compose --env-file ../../frontend/.env up --build
 ```
+
+Compose reads the frontend's public `VITE_` settings as build arguments; the app and migration service use the same image configuration. The Supabase URL and publishable key are required at build time, and changing them requires rebuilding the image. Never use a Supabase secret or service-role key in a `VITE_` variable or Docker build argument: frontend values are visible to browser users. The frontend `.env` is excluded from the Docker build context. Other environments can supply the same public variables through their build environment instead of this local file.
 
 The root `Dockerfile` is a two-stage build:
 

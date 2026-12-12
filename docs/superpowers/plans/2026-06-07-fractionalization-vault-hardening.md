@@ -748,3 +748,6 @@ Add this follow-up if asset-picker UX is still manual:
 - **No git commands:** This plan intentionally omits git commands per repo preference.
 - **Known local limitation:** Browser smoke may remain blocked by the local Windows process-launch issue; record that limitation instead of looping.
 
+## Current Finality And Recovery
+
+The November 1, 2026 implementation requires finalized canonical receipts for new vault activation, preserves pending transaction hashes, and makes identical draft/same-hash confirmation retries idempotent. Saved approval and deployment recovery prevents automatic duplicate signing and supports hash repair. See `docs/chain-finality.md` for current behavior and remaining reconciliation/live-wallet limitations. Earlier notes are historical checkpoints.
