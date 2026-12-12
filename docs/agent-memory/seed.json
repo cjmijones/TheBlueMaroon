@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Project identity and memory scope",
+    "content": "TheBlueMaroon uses the Git repository https://github.com/cjmijones/TheBlueMaroon.git and the durable-memory namespace project:thebluemaroon. Treat TheBlueMaroon, The Blue Maroon, and Blue Maroon as project aliases. Screenpipe history is supporting evidence; current repository files remain authoritative.",
+    "sources": ["docs/agent-memory/README.md"],
+    "verification": "Repository origin checked with git remote -v; project namespace established by the user's setup request.",
+    "kind": "reference",
+    "topics": ["project-identity"]
+  },
+  {
+    "title": "Frontend verification entry points",
+    "content": "The frontend package exposes npm run build and npm run lint. The repository provides frontend/scripts/verify_quiet.ps1 to run quiet frontend checks. Read the wrapper before selecting a check; saved knowledge does not prove that a new application change passes.",
+    "sources": ["frontend/package.json", "frontend/scripts/verify_quiet.ps1"],
+    "verification": "Read the package scripts and quiet verification wrapper; no application build success is claimed.",
+    "kind": "workflow",
+    "topics": ["frontend", "verification"]
+  },
+  {
+    "title": "Contract compilation and generated ABIs",
+    "content": "The root project uses Hardhat with hardhat-abi-exporter. Project guidance requires compiling contract changes with npx hardhat compile and checking them with npx hardhat test. Refresh generated ABI outputs through compilation rather than hand-editing them.",
+    "sources": ["package.json", "AGENTS.md"],
+    "verification": "Checked the root manifest and existing repository agent instructions; no contract compilation or test result is asserted.",
+    "kind": "constraint",
+    "topics": ["contracts", "verification"]
+  }
+]

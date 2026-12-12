@@ -10,6 +10,8 @@ backend/ops/.env
 oidc_login_xyz_creds.txt
 oidc_login_xyz_creds.png
 .env
+.env.local
+.env.*.local
 # ✅ Node modules and build artifacts
 node_modules/
 artifacts/
@@ -35,3 +37,5 @@ broadcast/
 AGENT_TODO.md
 .agent/
 admin/dist/
+.neon
+.codex/config.toml

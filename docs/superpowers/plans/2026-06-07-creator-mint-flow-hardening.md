@@ -1,5 +1,12 @@
 # Creator Mint Flow Hardening Implementation Plan
 
+## Verification Follow-Up
+
+- Confirmed mint status requires the configured chain and NFT contract, the creator's linked wallet, the expected mint calldata and metadata URI, and a successful receipt with the matching ERC-721 mint event.
+- Confirmed records reject subsequent status changes. Row locking serializes concurrent updates.
+- New confirmations require finalized canonical receipts, with resumable pending responses. Receipt/RPC and recovery cases are tested; funded real-wallet verification and reconciliation of older records remain open. See `docs/chain-finality.md`.
+- Transaction-history status is still client-reported and must not be treated as authoritative settlement evidence.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make creator NFT minting reliable end to end: validated image upload, intentional media serving, clear wallet/chain/readiness states, transaction lifecycle bookkeeping, and real contract tests.
@@ -937,3 +944,6 @@ Plan complete and saved to `docs/superpowers/plans/2026-06-07-creator-mint-flow-
 **1. Subagent-Driven, recommended:** Dispatch focused agents for backend, frontend, and contract tasks, with orchestrator review between tasks.
 
 **2. Inline Execution:** Execute tasks in this session with checkpoints after backend, frontend, and contract verification.
+## Current Finality And Recovery
+
+The November 1, 2026 implementation requires finalized canonical receipts for new mint confirmations, derives token IDs server-side, and returns resumable HTTP 202 responses while waiting. The frontend reserves recovery state before signing and retries saved mint confirmation without another wallet write. See `docs/chain-finality.md` for the current API, recovery behavior, and remaining legacy-record/live-wallet limitations. Earlier completion notes are historical checkpoints.

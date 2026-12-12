@@ -1,5 +1,21 @@
 # Supabase Auth Wrap-Up Implementation Plan
 
+## Current Migration Follow-Up
+
+- PR #1 was merged on GitHub; subsequent local changes, including Docker build configuration, require a new reviewed PR.
+- Docker Compose supplies public frontend settings as build arguments and excludes local frontend env files from the build context. The image was built and tested with a disposable Postgres database: migrations reached head, the frontend sign-in screen rendered, health returned 200, and the unauthenticated API was rejected. Live sign-in, wallet operations, and the complete Compose stack remain unverified.
+- The clean image requires `libpq5`, SQLAlchemy's asyncio extra, and the tested SIWE/ABNF parser versions. Both backend requirements files include the tested parser versions.
+- Supabase remains the sole active identity provider; application authorization is stored locally.
+- Backend JWT validation requires issuer, audience, subject, and expiration, and supports legacy HS256 alongside configured asymmetric signing keys. Unknown signing keys trigger a throttled JWKS refresh.
+- The main frontend isolates query caches and profile requests by authenticated user.
+- [x] Configure the local admin app with the project URL and a publishable key in an ignored environment file; Docker Compose can load it without adding it to the image. Other environments still require their own configuration.
+- The local admin sign-in page loads. A signed-in account without the local admin role was denied; after an explicitly approved role grant, the same account loaded the authorized admin view and user list. Admin requests are guarded against stale session and pagination responses.
+- [ ] Verify email/password sign-in, confirmation, Google OAuth, refresh, sign-out, and switching accounts with real test users against the intended Supabase project and the configured backend database.
+- An email collision with a different local subject now returns a reconciliation error instead of linking identities. Concurrent creation of the same subject is retried by reading that subject after rollback. A verified identity-reconciliation workflow is still needed; no legacy records are moved automatically.
+- [ ] Confirm provider redirects, session lifetime, and signing keys in the Supabase dashboard. The public Auth settings currently show email confirmation enabled and Google sign-in disabled; Google requires provider configuration before its login button can succeed.
+- [ ] Decide whether sensitive admin or financial actions need server-side session revocation checks or MFA. Access-token verification alone does not immediately revoke already-issued JWTs.
+- [ ] Reconcile and secure the Didit webhook before relying on KYC decisions for production authorization; see the KYC follow-up plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Fully deprecate Auth0, complete Supabase Auth session UX, and expose app-owned roles and capabilities through `/api/me`.
