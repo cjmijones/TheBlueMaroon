@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
   KeyRound,
+  ChevronLeft,
+  ChevronRight,
   LogOut,
   RefreshCw,
   Search,
@@ -12,6 +14,8 @@ import {
 
 import { ApiError, apiGet } from "./lib/api";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import CreatorReviewQueue from "./components/CreatorReviewQueue";
+import OfferingPolicySettings from "./components/OfferingPolicySettings";
 
 type CapabilityMap = {
   can_transact: boolean;
@@ -94,26 +98,50 @@ function App() {
   const [admin, setAdmin] = useState<AdminUser | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [query, setQuery] = useState("");
+  const [activeQuery, setActiveQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [hasNext, setHasNext] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const sessionGeneration = useRef(0);
+  const usersRequest = useRef(0);
+  const observedSession = useRef<Session | null>(null);
 
   useEffect(() => {
     let mounted = true;
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (mounted) {
-        setSession(data.session);
-        setAuthLoading(false);
-      }
-    });
+    let receivedAuthEvent = false;
 
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      receivedAuthEvent = true;
+      const previous = observedSession.current;
+      const changed = previous?.user.id !== nextSession?.user.id || previous?.access_token !== nextSession?.access_token;
+      observedSession.current = nextSession;
       setSession(nextSession);
+      setAuthLoading(false);
+      if (!changed) return;
+      sessionGeneration.current += 1;
+      usersRequest.current += 1;
       setAdmin(null);
       setUsers([]);
+      setLoadingUsers(false);
+      setHasNext(false);
       setAccessDenied(false);
       setApiError(null);
+    });
+
+    supabase.auth.getSession().then(({ data: sessionData, error }) => {
+      if (!mounted || receivedAuthEvent) return;
+      observedSession.current = error ? null : sessionData.session;
+      setSession(error ? null : sessionData.session);
+      setAuthLoading(false);
+      if (error) setAuthError("Could not restore your session. Please sign in again.");
+    }).catch(() => {
+      if (!mounted || receivedAuthEvent) return;
+      setSession(null);
+      setAuthLoading(false);
+      setAuthError("Could not restore your session. Please sign in again.");
     });
 
     return () => {
@@ -129,12 +157,15 @@ function App() {
       return;
     }
 
+    const generation = sessionGeneration.current;
     setApiError(null);
     setAccessDenied(false);
     try {
       const response = await apiGet<AdminMeResponse>("/api/admin/me", accessToken);
+      if (generation !== sessionGeneration.current) return;
       setAdmin(response.admin);
     } catch (error) {
+      if (generation !== sessionGeneration.current) return;
       if (error instanceof ApiError && error.status === 403) {
         setAccessDenied(true);
         return;
@@ -144,15 +175,18 @@ function App() {
   }, [accessToken]);
 
   const loadUsers = useCallback(
-    async (searchTerm: string) => {
+    async (searchTerm: string, pageOffset: number) => {
       if (!accessToken || accessDenied) {
         return;
       }
 
+      const generation = sessionGeneration.current;
+      const requestId = ++usersRequest.current;
+      const isCurrent = () => generation === sessionGeneration.current && requestId === usersRequest.current;
       setLoadingUsers(true);
       setApiError(null);
       try {
-        const params = new URLSearchParams({ limit: "25", offset: "0" });
+        const params = new URLSearchParams({ limit: "26", offset: String(pageOffset) });
         if (searchTerm.trim()) {
           params.set("q", searchTerm.trim());
         }
@@ -160,15 +194,20 @@ function App() {
           `/api/admin/users?${params.toString()}`,
           accessToken,
         );
-        setUsers(response.users);
+        if (!isCurrent()) return;
+        setHasNext(response.users.length > 25);
+        setUsers(response.users.slice(0, 25));
       } catch (error) {
+        if (!isCurrent()) return;
         if (error instanceof ApiError && error.status === 403) {
           setAccessDenied(true);
+          setAdmin(null);
+          setUsers([]);
           return;
         }
         setApiError(error instanceof Error ? error.message : "User search failed");
       } finally {
-        setLoadingUsers(false);
+        if (isCurrent()) setLoadingUsers(false);
       }
     },
     [accessDenied, accessToken],
@@ -182,9 +221,9 @@ function App() {
 
   useEffect(() => {
     if (admin && !accessDenied) {
-      void loadUsers("");
+      void loadUsers(activeQuery, offset);
     }
-  }, [accessDenied, admin, loadUsers]);
+  }, [accessDenied, admin, loadUsers, activeQuery, offset]);
 
   const stats = useMemo(() => {
     return {
@@ -297,6 +336,37 @@ function App() {
     );
   }
 
+  if (!admin) {
+    return (
+      <main className="center-shell">
+        <section className="login-panel">
+          <div className="brand-mark">
+            <ShieldCheck size={28} aria-hidden="true" />
+          </div>
+          {accessDenied ? (
+            <>
+              <h1>Admin role required</h1>
+              <p>This account is signed in, but does not have the local admin role.</p>
+            </>
+          ) : apiError ? (
+            <>
+              <h1>Admin check unavailable</h1>
+              <p>{apiError}</p>
+              <button className="secondary-button" type="button" onClick={() => void loadAdmin()}>
+                <RefreshCw size={18} aria-hidden="true" /> Retry
+              </button>
+            </>
+          ) : (
+            <h1>Checking admin access...</h1>
+          )}
+          <button className="secondary-button" type="button" onClick={() => void signOut()}>
+            <LogOut size={18} aria-hidden="true" /> Sign out
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="admin-shell">
       <header className="topbar">
@@ -305,7 +375,7 @@ function App() {
           <h1>Admin Portal</h1>
         </div>
         <div className="admin-actions">
-          <button className="icon-button" type="button" onClick={() => void loadUsers(query)}>
+          <button className="icon-button" type="button" onClick={() => void loadUsers(activeQuery, offset)}>
             <RefreshCw size={18} aria-hidden="true" />
             Refresh
           </button>
@@ -315,19 +385,6 @@ function App() {
           </button>
         </div>
       </header>
-
-      {accessDenied ? (
-        <section className="notice danger-notice">
-          <ShieldCheck size={22} aria-hidden="true" />
-          <div>
-            <h2>Admin role required</h2>
-            <p>
-              This Supabase user is authenticated, but the local backend user does not
-              have the `admin` role.
-            </p>
-          </div>
-        </section>
-      ) : null}
 
       {apiError ? (
         <section className="notice">
@@ -345,22 +402,25 @@ function App() {
           <strong>{admin?.email ?? session.user.email ?? "Unknown admin"}</strong>
         </div>
         <div className="summary-tile">
-          <span>Returned users</span>
+          <span>Users on this page</span>
           <strong>{stats.returnedUsers}</strong>
         </div>
         <div className="summary-tile">
-          <span>Clear KYC</span>
+          <span>Clear KYC on this page</span>
           <strong>{stats.clearKyc}</strong>
         </div>
         <div className="summary-tile">
-          <span>Linked wallets</span>
+          <span>Linked wallets on this page</span>
           <strong>{stats.linkedWallets}</strong>
         </div>
         <div className="summary-tile">
-          <span>Creators</span>
+          <span>Creators on this page</span>
           <strong>{stats.creators}</strong>
         </div>
       </section>
+
+      <OfferingPolicySettings key={`policy-${sessionGeneration.current}`} accessToken={session.access_token} actorId={session.user.id} />
+      <CreatorReviewQueue key={sessionGeneration.current} accessToken={session.access_token} actorId={session.user.id} />
 
       <section className="workspace">
         <div className="section-heading">
@@ -372,7 +432,13 @@ function App() {
             className="search-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void loadUsers(query);
+              const nextQuery = query.trim();
+              if (nextQuery === activeQuery && offset === 0) {
+                void loadUsers(nextQuery, 0);
+              } else {
+                setOffset(0);
+                setActiveQuery(nextQuery);
+              }
             }}
           >
             <label className="search-label">
@@ -462,6 +528,15 @@ function App() {
           </table>
           {loadingUsers ? <div className="table-loading">Loading users...</div> : null}
         </div>
+        <nav className="pagination" aria-label="User pages">
+          <button className="icon-button" type="button" title="Previous page" aria-label="Previous page" disabled={loadingUsers || offset === 0} onClick={() => setOffset(Math.max(0, offset - 25))}>
+            <ChevronLeft size={18} aria-hidden="true" />
+          </button>
+          <span>Page {Math.floor(offset / 25) + 1}</span>
+          <button className="icon-button" type="button" title="Next page" aria-label="Next page" disabled={loadingUsers || !hasNext} onClick={() => setOffset(offset + 25)}>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        </nav>
       </section>
     </main>
   );

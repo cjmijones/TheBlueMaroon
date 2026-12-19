@@ -10,10 +10,14 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.api.routes_admin import router as admin_router
 from app.api.routes_assets import router as assets_router
 from app.api.routes_auth import router as auth_router
+from app.api.routes_chain_reservations import router as chain_reservations_router
+from app.api.routes_creator_applications import router as creator_applications_router
 from app.api.routes_fractional import router as fractional_router
 from app.api.routes_health import router as health_router
 from app.api.routes_kyc import router as kyc_router
 from app.api.routes_nfts import router as nfts_router
+from app.api.routes_offerings import router as offerings_router
+from app.api.routes_offering_publications import router as offering_publications_router
 from app.api.routes_portfolio import router as portfolio_router
 from app.api.routes_transactions import router as transactions_router
 from app.api.routes_username import router as user_router
@@ -35,6 +39,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Blue-Maroon API", lifespan=lifespan)
 instr.instrument(app)
+
+
+@app.middleware("http")
+async def private_draft_cache_control(request: Request, call_next):
+    response = await call_next(request)
+    if (request.url.path == "/api/offerings/drafts" or request.url.path.startswith("/api/offerings/drafts/")
+        or request.url.path == "/api/creator-application" or request.url.path.startswith("/api/creator-application/")
+        or request.url.path == "/api/admin/creator-applications" or request.url.path.startswith("/api/admin/creator-applications/")
+        or request.url.path == "/api/admin/offering-policy" or request.url.path == "/api/offerings/publication-policy"
+        or request.url.path == "/api/public/offerings" or request.url.path.startswith("/api/public/offerings/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.middleware("http")
@@ -64,12 +80,16 @@ app.add_middleware(
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router)
+api_router.include_router(chain_reservations_router)
+api_router.include_router(creator_applications_router)
 api_router.include_router(health_router)
 api_router.include_router(user_router)
 api_router.include_router(wallet_router)
 api_router.include_router(kyc_router)
 api_router.include_router(fractional_router)
 api_router.include_router(nfts_router)
+api_router.include_router(offerings_router)
+api_router.include_router(offering_publications_router)
 api_router.include_router(assets_router)
 api_router.include_router(portfolio_router)
 api_router.include_router(transactions_router)

@@ -34,15 +34,22 @@ export function SupabaseAuthProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let mounted = true;
+    let receivedAuthEvent = false;
 
-    supabase.auth.getSession().then(({ data }) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!mounted) return;
-      setSession(data.session);
+      receivedAuthEvent = true;
+      setSession(nextSession);
       setIsLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted || receivedAuthEvent) return;
+      setSession(error ? null : data.session);
+      setIsLoading(false);
+    }).catch(() => {
+      if (!mounted || receivedAuthEvent) return;
+      setSession(null);
       setIsLoading(false);
     });
 

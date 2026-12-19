@@ -1,4 +1,3 @@
-// src/lib/api.ts
 import axios, {
   AxiosError,
   AxiosHeaders,
@@ -10,11 +9,6 @@ import { QueryClient } from "@tanstack/react-query";
 
 const API_PREFIX = "/api";
 
-/**
- * If env var is undefined, use "/api" for the Vite dev proxy or same-origin Docker SPA.
- * If env var is "http://localhost:8000", use "http://localhost:8000/api".
- * If env var already ends in "/api", leave it alone.
- */
 function computeBaseURL(raw?: string): string {
   if (!raw || raw.trim() === "") return API_PREFIX;
 
@@ -34,7 +28,6 @@ export const attachAuthHeader = (getToken: () => Promise<string | undefined>) =>
   return api.interceptors.request.use(async (config) => {
     const token = await getToken();
     if (token) {
-      // Axios may already have normalised headers; support both shapes.
       if (config.headers && typeof (config.headers as AxiosHeaders).set === "function") {
         (config.headers as AxiosHeaders).set("Authorization", `Bearer ${token}`);
       } else {
@@ -51,7 +44,7 @@ export const attachAuthHeader = (getToken: () => Promise<string | undefined>) =>
 export const wireGlobalErrorHandler = (queryClient: QueryClient) => {
   return api.interceptors.response.use(
     (response) => response,
-    async (error: AxiosError) => {
+    async (error: AxiosError<{ detail?: string }>) => {
       const status = error.response?.status;
 
       if (!status) {
@@ -64,7 +57,11 @@ export const wireGlobalErrorHandler = (queryClient: QueryClient) => {
       }
 
       if (status === 409) {
-        queryClient.invalidateQueries();
+        if (error.response?.data?.detail === "This account requires identity reconciliation. Contact support.") {
+          toast.error("This account needs review. Please contact support.");
+        } else {
+          queryClient.invalidateQueries();
+        }
       }
 
       return Promise.reject(error);

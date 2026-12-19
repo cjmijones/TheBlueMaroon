@@ -5,6 +5,7 @@ import { useFractionalize } from "../../hooks/useFractionalize";
 import { usePortfolio } from "../../hooks/usePortfolio";
 import Button from "../ui/button/Button";
 import InputField from "../form/input/InputField";
+import PendingChainAction from "./PendingChainAction";
 import {
   describeFractionalizableAsset,
   getFractionalizableAssets,
@@ -14,7 +15,7 @@ import {
 export default function FractionalizeCard() {
   const { address } = useAccount();
   const connectedChainId = useChainId();
-  const { mutateAsync, isPending, isReady, errorMsg, stageLabel, walletControl } =
+  const { mutateAsync, isPending, isReady, errorMsg, stageLabel, walletControl, pendingAction, resumePending, updateSavedHash } =
     useFractionalize();
   const portfolio = usePortfolio(address, connectedChainId);
   const [price, setPrice] = useState<number>(0);
@@ -49,7 +50,7 @@ export default function FractionalizeCard() {
     });
   };
 
-  const disabled = isPending || !isReady;
+  const disabled = isPending || !isReady || Boolean(pendingAction);
   const pendingLabel = stageLabel || "Creating...";
   const hasEligibleAssets = eligibleAssets.length > 0;
   const requiresAssetSelection = !manualMode && !selectedAsset;
@@ -64,6 +65,7 @@ export default function FractionalizeCard() {
         <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90">
           Fractionalize NFT
         </h2>
+        {pendingAction && <PendingChainAction action={pendingAction} busy={isPending} disabled={!isReady} onResume={resumePending} onUpdateHash={updateSavedHash} />}
 
         {!isReady && (
           <p className="rounded-lg bg-yellow-50 p-3 text-sm text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200">

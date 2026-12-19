@@ -23,11 +23,13 @@ import Videos from "./pages/UiElements/Videos";
 import LineChart from "./pages/Charts/LineChart";
 import BarChart from "./pages/Charts/BarChart";
 import UserProfiles from "./components/UserProfiles";
-import ExplorePage from "./pages/Explore/index.tsx";
+import { PublicCatalog, PublicOfferingPage } from "./pages/PublicOfferings/index.tsx";
 import AssetDetail from "./pages/AssetDetail/index.tsx";
 import PortfolioDashboard from "./pages/PortfolioDashboard/index.tsx";
 import HoldingDetailPage from "./pages/HoldingDetail/index.tsx";
 import TransactionHistory from "./pages/TransactionHistory/index.tsx";
+import OfferingDrafts from "./pages/OfferingDrafts/index.tsx";
+import CreatorApplication from "./pages/CreatorApplication/index.tsx";
 
 export default function App() {
   const defaultChainId = import.meta.env.DEV ? 11155111 : 1;
@@ -39,11 +41,11 @@ export default function App() {
           <ScrollToTop />
 
           <Routes>
-            {/* Public route */}
             <Route path="/" element={<OAuthSignInPage />} />
             <Route path="/auth/callback" element={<AuthCallback />} />
+            <Route path="/explore" element={<PublicCatalog />} />
+            <Route path="/offerings/:id" element={<PublicOfferingPage />} />
 
-            {/* Test Protected Route outside of Private App Layout - may be deprecated */}
             <Route
                 path="/testboard"
                 element={
@@ -56,9 +58,9 @@ export default function App() {
             {/* Protected branch – EVERYTHING nested under here requires auth */}
             <Route element={<PrivateAppLayout />}>
 
-              {/* Dashboard shell */}
               <Route path="/dashboard" element={<LandingHome />} />
-              <Route path="/explore" element={<ExplorePage />} />
+              <Route path="/offerings/drafts" element={<OfferingDrafts />} />
+              <Route path="/creator-application" element={<CreatorApplication />} />
 
               {/* Learn → Asset Detail (dynamic) */}
               <Route path="/asset/:id" element={<AssetDetail />} />
