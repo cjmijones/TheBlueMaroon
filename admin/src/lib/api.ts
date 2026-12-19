@@ -34,3 +34,27 @@ export async function apiGet<T>(path: string, accessToken: string): Promise<T> {
 
   return (await response.json()) as T;
 }
+
+export async function apiPost<T>(path: string, accessToken: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+
+  if (!response.ok) {
+    let message = response.statusText || "Request failed";
+    try {
+      const parsed = (await response.json()) as { detail?: string };
+      message = parsed.detail ?? message;
+    } catch {
+      // Non-JSON errors still carry the HTTP status below.
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  return (await response.json()) as T;
+}

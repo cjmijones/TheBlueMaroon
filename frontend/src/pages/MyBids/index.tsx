@@ -1,11 +1,19 @@
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import PageMeta from "../../components/common/PageMeta";
-import { extractApiError, useCancelBid, useMyBids } from "../../hooks/useAuctions";
+import {
+  AuctionBidItem,
+  extractApiError,
+  useCancelBid,
+  useMyBids,
+  useMyFundingSummary,
+  useReplaceBid,
+} from "../../hooks/useAuctions";
 import { useClaimEntitlement, useMyEntitlements } from "../../hooks/useServicing";
 
 const panel = "rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-900";
 const secondary = "rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800";
+const inputClass = "rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white";
 
 function badgeClass(status: string) {
   if (status === "allocated" || status === "paid") return "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200";
@@ -16,11 +24,47 @@ function badgeClass(status: string) {
 
 export default function MyBidsPage() {
   const bids = useMyBids();
+  const summary = useMyFundingSummary();
   const entitlements = useMyEntitlements();
   const cancelBid = useCancelBid();
+  const replaceBid = useReplaceBid();
   const claimEntitlement = useClaimEntitlement();
+  const [editingBidId, setEditingBidId] = useState<string | null>(null);
+  const [editQuantity, setEditQuantity] = useState("");
+  const [editUnitPrice, setEditUnitPrice] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const startEdit = (bid: AuctionBidItem) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setEditingBidId(bid.id);
+    setEditQuantity(String(bid.quantity));
+    setEditUnitPrice(bid.unit_price);
+  };
+
+  const onReplace = async (event: FormEvent, bid: AuctionBidItem) => {
+    event.preventDefault();
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    const qty = Number(editQuantity);
+    if (!Number.isInteger(qty) || qty < 1) {
+      setErrorMsg("Enter a whole-number quantity of at least 1.");
+      return;
+    }
+    try {
+      await replaceBid.mutateAsync({
+        offeringId: bid.offering_id,
+        bidId: bid.id,
+        quantity: qty,
+        unit_price: editUnitPrice.trim(),
+      });
+      setEditingBidId(null);
+      setNoticeMsg("Bid replaced atomically with a new priority and hold.");
+    } catch (error) {
+      setErrorMsg(extractApiError(error, "Could not replace bid."));
+    }
+  };
 
   const onCancel = async (offeringId: string, bidId: string) => {
     setErrorMsg(null);
@@ -61,6 +105,35 @@ export default function MyBidsPage() {
 
       {errorMsg && <div role="alert" className={`${panel} text-sm text-red-700 dark:text-red-300`}>{errorMsg}</div>}
       {noticeMsg && <div role="status" className={`${panel} text-sm text-green-700 dark:text-green-300`}>{noticeMsg}</div>}
+
+      {(summary.data?.length ?? 0) > 0 && (
+        <section className="space-y-3">
+          {summary.data!.map((item) => (
+            <div key={item.payment_asset_label} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className={panel}>
+                <p className="text-xs uppercase text-gray-500">Active held ({item.payment_asset_label})</p>
+                <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{item.active_held}</p>
+              </div>
+              <div className={panel}>
+                <p className="text-xs uppercase text-gray-500">Allocated ({item.allocated_fractions} fr.)</p>
+                <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{item.allocated_principal} {item.payment_asset_label}</p>
+              </div>
+              <div className={panel}>
+                <p className="text-xs uppercase text-gray-500">Refunds due</p>
+                <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{item.refund_due} {item.payment_asset_label}</p>
+              </div>
+              <div className={panel}>
+                <p className="text-xs uppercase text-gray-500">Claimable payouts</p>
+                <p className="mt-1 text-lg font-semibold text-blue-700 dark:text-blue-300">{item.claimable_payouts} {item.payment_asset_label}</p>
+              </div>
+              <div className={panel}>
+                <p className="text-xs uppercase text-gray-500">Paid distributions</p>
+                <p className="mt-1 text-lg font-semibold text-green-700 dark:text-green-400">{item.claimed_payouts} {item.payment_asset_label}</p>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {bids.isLoading ? (
         <p className="text-sm text-gray-500">Loading bids...</p>
@@ -127,16 +200,66 @@ export default function MyBidsPage() {
                   Auction: {bid.auction_status.replace("_", " ")} - {bid.tokens_locked ? "Funding lock active" : "Funding lock cleared"}
                 </span>
                 {bid.status === "active" && bid.auction_status === "open" && (
-                  <button
-                    type="button"
-                    disabled={cancelBid.isPending}
-                    onClick={() => void onCancel(bid.offering_id, bid.id)}
-                    className={secondary}
-                  >
-                    {cancelBid.isPending ? "Cancelling..." : "Cancel bid"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={replaceBid.isPending || cancelBid.isPending}
+                      onClick={() => (editingBidId === bid.id ? setEditingBidId(null) : startEdit(bid))}
+                      className={secondary}
+                    >
+                      {editingBidId === bid.id ? "Close editor" : "Replace bid"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cancelBid.isPending || replaceBid.isPending}
+                      onClick={() => void onCancel(bid.offering_id, bid.id)}
+                      className={secondary}
+                    >
+                      {cancelBid.isPending ? "Cancelling..." : "Cancel bid"}
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {editingBidId === bid.id && bid.status === "active" && bid.auction_status === "open" && (
+                <form
+                  onSubmit={(event) => void onReplace(event, bid)}
+                  className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs dark:border-gray-700 dark:bg-gray-800/50"
+                >
+                  <label className="flex flex-col gap-1">
+                    <span className="text-gray-500">New quantity</span>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={editQuantity}
+                      onChange={(e) => setEditQuantity(e.target.value)}
+                      className={inputClass}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-gray-500">New unit price ({bid.payment_asset_label})</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={editUnitPrice}
+                      onChange={(e) => setEditUnitPrice(e.target.value)}
+                      className={inputClass}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={replaceBid.isPending}
+                    className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    {replaceBid.isPending ? "Replacing..." : "Confirm replacement"}
+                  </button>
+                  <span className="text-[11px] text-gray-500">
+                    Replaces this bid atomically and assigns a new queue priority.
+                  </span>
+                </form>
+              )}
             </article>
           ))}
         </div>

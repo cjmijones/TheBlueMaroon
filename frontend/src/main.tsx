@@ -18,8 +18,8 @@ createRoot(document.getElementById('root')!).render(
           <AppWrapper>
             <App />
           </AppWrapper>
-        </ApiProvider>  
+        </ApiProvider>
       </SupabaseAuthProvider>
-    </ThemeProvider>,
+    </ThemeProvider>
   </StrictMode>,
 )

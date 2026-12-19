@@ -9,15 +9,26 @@ from app.api.routes_offering_publications import locked_role, visibility_conditi
 from app.auth.deps import get_current_user, get_db
 from app.models.auction import AuctionBidRecord, OfferingAuction
 from app.models.offering_publication import OfferingPublication
+from app.models.servicing import DistributionEntitlement
 from app.models.user import User
 from app.models.verification import UserVerification
 from app.models.wallet import Wallet
-from app.schemas.auction import AuctionBidOut, MyBidsResponse, OpenAuctionRequest, PlaceBidRequest, PublicAuctionOut
+from app.schemas.auction import (
+    AuctionBidOut,
+    BuyerAssetSummaryOut,
+    MyBidsResponse,
+    MyFundingSummaryResponse,
+    OpenAuctionRequest,
+    PlaceBidRequest,
+    PublicAuctionOut,
+    ReplaceBidRequest,
+)
 from app.services.auctions import (
     cancel_auction_bid,
     close_offering_auction,
     open_offering_auction,
     place_auction_bid,
+    replace_auction_bid,
     units_to_amount,
 )
 
@@ -236,6 +247,52 @@ async def cancel_bid(
     return output
 
 
+@router.put("/offerings/{offering_id}/auction/bids/{bid_id}", response_model=AuctionBidOut)
+async def replace_bid(
+    offering_id: str,
+    bid_id: str,
+    body: ReplaceBidRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    normalized_offering = parse_uuid_or_404(offering_id, "Offering not found")
+    normalized_bid = parse_uuid_or_404(bid_id, "Bid not found")
+    auction = await db.get(OfferingAuction, normalized_offering, with_for_update=True, populate_existing=True)
+    if auction is None:
+        raise HTTPException(status_code=404, detail="Auction not found")
+    bid = (
+        await db.execute(
+            select(AuctionBidRecord)
+            .where(AuctionBidRecord.id == normalized_bid, AuctionBidRecord.offering_id == normalized_offering)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if bid is None:
+        raise HTTPException(status_code=404, detail="Bid not found")
+    wallet_address = body.wallet_address or bid.wallet_address
+    await require_buyer_ready(db, user.id, wallet_address)
+    try:
+        replacement = await replace_auction_bid(
+            db,
+            auction=auction,
+            bid=bid,
+            bidder_id=user.id,
+            quantity=body.quantity,
+            unit_price=body.unit_price,
+            wallet_address=wallet_address,
+            funding_reference=body.funding_reference,
+        )
+        publication = await db.get(OfferingPublication, normalized_offering)
+        title = str(publication.terms.get("title", "")) if publication and isinstance(publication.terms, dict) else None
+        output = serialize_bid(replacement, auction, offering_title=title)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Funding reference was already used") from None
+    return output
+
+
 @router.post("/offerings/{offering_id}/auction/close", response_model=PublicAuctionOut)
 async def close_auction(
     offering_id: str,
@@ -274,3 +331,73 @@ async def my_bids(db: AsyncSession = Depends(get_db), user: User = Depends(get_c
         for bid, auction, publication in rows
     ]
     return MyBidsResponse(items=items)
+
+
+@router.get("/auctions/my-summary", response_model=MyFundingSummaryResponse)
+async def my_funding_summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    bid_rows = (
+        await db.execute(
+            select(AuctionBidRecord, OfferingAuction)
+            .join(OfferingAuction, OfferingAuction.offering_id == AuctionBidRecord.offering_id)
+            .where(AuctionBidRecord.bidder_id == user.id)
+        )
+    ).all()
+    entitlement_rows = (
+        await db.execute(
+            select(DistributionEntitlement, OfferingAuction)
+            .join(OfferingAuction, OfferingAuction.offering_id == DistributionEntitlement.offering_id)
+            .where(DistributionEntitlement.holder_id == user.id)
+        )
+    ).all()
+
+    totals: dict[tuple[str, int], dict[str, int]] = {}
+
+    def bucket(label: str, decimals: int) -> dict[str, int]:
+        key = (label, decimals)
+        if key not in totals:
+            totals[key] = {
+                "active_held": 0,
+                "allocated_principal": 0,
+                "refund_due": 0,
+                "claimable_payouts": 0,
+                "held_ineligible_payouts": 0,
+                "claimed_payouts": 0,
+                "allocated_fractions": 0,
+            }
+        return totals[key]
+
+    for bid, auction in bid_rows:
+        entry = bucket(auction.payment_asset_label, int(auction.payment_decimals))
+        if bid.status == "active":
+            entry["active_held"] += int(bid.secured_funds_units)
+        elif bid.status == "allocated":
+            entry["allocated_principal"] += int(bid.accepted_principal_units or 0)
+            entry["allocated_fractions"] += int(bid.allocated_quantity or 0)
+            entry["refund_due"] += int(bid.refund_due_units or 0)
+        elif bid.status in ("cancelled", "refund_due"):
+            entry["refund_due"] += int(bid.refund_due_units or 0)
+
+    for ent, auction in entitlement_rows:
+        entry = bucket(auction.payment_asset_label, int(auction.payment_decimals))
+        net_units = int(ent.net_payout_units)
+        if ent.status == "payable":
+            entry["claimable_payouts"] += net_units
+        elif ent.status == "held_ineligible":
+            entry["held_ineligible_payouts"] += net_units
+        elif ent.status == "paid":
+            entry["claimed_payouts"] += net_units
+
+    by_asset = [
+        BuyerAssetSummaryOut(
+            payment_asset_label=label,
+            active_held=units_to_amount(values["active_held"], decimals) or "0",
+            allocated_principal=units_to_amount(values["allocated_principal"], decimals) or "0",
+            refund_due=units_to_amount(values["refund_due"], decimals) or "0",
+            claimable_payouts=units_to_amount(values["claimable_payouts"], decimals) or "0",
+            held_ineligible_payouts=units_to_amount(values["held_ineligible_payouts"], decimals) or "0",
+            claimed_payouts=units_to_amount(values["claimed_payouts"], decimals) or "0",
+            allocated_fractions=values["allocated_fractions"],
+        )
+        for (label, decimals), values in sorted(totals.items())
+    ]
+    return MyFundingSummaryResponse(by_asset=by_asset)

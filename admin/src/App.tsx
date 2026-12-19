@@ -14,7 +14,9 @@ import {
 
 import { ApiError, apiGet } from "./lib/api";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import AuctionOperationsPanel from "./components/AuctionOperationsPanel";
 import CreatorReviewQueue from "./components/CreatorReviewQueue";
+import JournalLedgerPanel from "./components/JournalLedgerPanel";
 import OfferingPolicySettings from "./components/OfferingPolicySettings";
 
 type CapabilityMap = {
@@ -421,6 +423,8 @@ function App() {
 
       <OfferingPolicySettings key={`policy-${sessionGeneration.current}`} accessToken={session.access_token} actorId={session.user.id} />
       <CreatorReviewQueue key={sessionGeneration.current} accessToken={session.access_token} actorId={session.user.id} />
+      <AuctionOperationsPanel key={`auctions-${sessionGeneration.current}`} accessToken={session.access_token} />
+      <JournalLedgerPanel key={`journals-${sessionGeneration.current}`} accessToken={session.access_token} />
 
       <section className="workspace">
         <div className="section-heading">

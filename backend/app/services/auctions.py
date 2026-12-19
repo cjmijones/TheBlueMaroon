@@ -313,6 +313,53 @@ async def cancel_auction_bid(
     return bid
 
 
+async def replace_auction_bid(
+    db: AsyncSession,
+    *,
+    auction: OfferingAuction,
+    bid: AuctionBidRecord,
+    bidder_id: str,
+    quantity: int,
+    unit_price: str,
+    wallet_address: str,
+    funding_reference: str | None,
+) -> AuctionBidRecord:
+    if bid.bidder_id != bidder_id:
+        raise HTTPException(status_code=404, detail="Bid not found")
+    if auction.status != "open":
+        raise HTTPException(status_code=409, detail="Bids cannot be replaced after the auction closes")
+    now = datetime.now(timezone.utc)
+    if auction.funding_deadline <= now:
+        raise HTTPException(status_code=409, detail="Auction funding deadline has passed")
+    if bid.status != "active":
+        raise HTTPException(status_code=409, detail="Bid is no longer active")
+
+    await cancel_auction_bid(db, auction=auction, bid=bid, bidder_id=bidder_id)
+    replacement = await place_auction_bid(
+        db,
+        auction=auction,
+        bidder_id=bidder_id,
+        wallet_address=wallet_address,
+        accepted_terms_hash=bid.accepted_terms_hash,
+        quantity=quantity,
+        unit_price=unit_price,
+        funding_reference=funding_reference,
+    )
+    db.add(
+        AuditEvent(
+            user_id=bidder_id,
+            action="auction.bid_replaced",
+            audit_event_metadata={
+                "offering_id": auction.offering_id,
+                "replaced_bid_id": bid.id,
+                "new_bid_id": replacement.id,
+            },
+        )
+    )
+    await db.flush()
+    return replacement
+
+
 async def close_offering_auction(
     db: AsyncSession,
     *,

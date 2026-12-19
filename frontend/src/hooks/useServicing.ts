@@ -116,6 +116,7 @@ export function useClaimEntitlement() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["my-entitlements"] });
       void queryClient.invalidateQueries({ queryKey: ["offering-reports"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-funding-summary"] });
     },
   });
 }

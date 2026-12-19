@@ -96,5 +96,38 @@ class AuctionBidOut(BaseModel):
     updated_at: datetime
 
 
+class ReplaceBidRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    quantity: int = Field(ge=1, le=1_000_000_000, strict=True)
+    unit_price: str = Field(min_length=1, max_length=64)
+    wallet_address: str | None = Field(default=None, pattern=ADDRESS)
+    funding_reference: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("unit_price")
+    @classmethod
+    def valid_unit_price(cls, value):
+        return validate_positive_decimal_string(value)
+
+    @field_validator("wallet_address")
+    @classmethod
+    def normalize_wallet(cls, value):
+        return value.lower() if value is not None else None
+
+
 class MyBidsResponse(BaseModel):
     items: list[AuctionBidOut]
+
+
+class BuyerAssetSummaryOut(BaseModel):
+    payment_asset_label: str
+    active_held: str
+    allocated_principal: str
+    refund_due: str
+    claimable_payouts: str
+    held_ineligible_payouts: str
+    claimed_payouts: str
+    allocated_fractions: int
+
+
+class MyFundingSummaryResponse(BaseModel):
+    by_asset: list[BuyerAssetSummaryOut]

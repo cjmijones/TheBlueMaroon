@@ -62,6 +62,26 @@ export type PlaceBidPayload = {
   funding_reference?: string;
 };
 
+export type ReplaceBidPayload = {
+  offeringId: string;
+  bidId: string;
+  quantity: number;
+  unit_price: string;
+  wallet_address?: string;
+  funding_reference?: string;
+};
+
+export type BuyerAssetSummary = {
+  payment_asset_label: string;
+  active_held: string;
+  allocated_principal: string;
+  refund_due: string;
+  claimable_payouts: string;
+  held_ineligible_payouts: string;
+  claimed_payouts: string;
+  allocated_fractions: number;
+};
+
 function baseUrl() {
   const raw = import.meta.env.VITE_API_DEV_URL?.replace(/\/+$/, "");
   return raw ? (raw.endsWith("/api") ? raw : `${raw}/api`) : "/api";
@@ -130,6 +150,17 @@ export function useMyBids(enabled = true) {
   });
 }
 
+export function useMyFundingSummary(enabled = true) {
+  return useQuery({
+    queryKey: ["my-funding-summary"],
+    enabled,
+    queryFn: async () => {
+      const { data } = await api.get<{ by_asset: BuyerAssetSummary[] }>("/auctions/my-summary");
+      return data.by_asset;
+    },
+  });
+}
+
 export function useLinkedWallets(userId: string | undefined, enabled: boolean) {
   return useQuery({
     queryKey: ["auction-linked-wallets", userId],
@@ -164,6 +195,7 @@ export function usePlaceBid(offeringId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["public-auction", offeringId] });
       void queryClient.invalidateQueries({ queryKey: ["my-auction-bids"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-funding-summary"] });
     },
   });
 }
@@ -180,6 +212,25 @@ export function useCancelBid() {
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ["public-auction", variables.offeringId] });
       void queryClient.invalidateQueries({ queryKey: ["my-auction-bids"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-funding-summary"] });
+    },
+  });
+}
+
+export function useReplaceBid() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ offeringId, bidId, ...payload }: ReplaceBidPayload) => {
+      const { data } = await api.put<AuctionBidItem>(
+        `/offerings/${encodeURIComponent(offeringId)}/auction/bids/${encodeURIComponent(bidId)}`,
+        payload,
+      );
+      return data;
+    },
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["public-auction", variables.offeringId] });
+      void queryClient.invalidateQueries({ queryKey: ["my-auction-bids"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-funding-summary"] });
     },
   });
 }
@@ -194,6 +245,7 @@ export function useCloseAuction(offeringId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["public-auction", offeringId] });
       void queryClient.invalidateQueries({ queryKey: ["my-auction-bids"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-funding-summary"] });
     },
   });
 }
