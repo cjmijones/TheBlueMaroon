@@ -1,4 +1,4 @@
-import { AppProvider } from "@toolpad/core/AppProvider";
+import { ThemeProvider } from "@mui/material/styles";
 import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import { useEffect, useMemo } from "react";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
@@ -31,7 +31,7 @@ export default function AuthCallback() {
   }, [error, isAuthenticated, isLoading, navigate]);
 
   return (
-    <AppProvider theme={darkTheme}>
+    <ThemeProvider theme={darkTheme}>
       <Box
         sx={{
           position: "fixed",
@@ -82,6 +82,6 @@ export default function AuthCallback() {
           )}
         </Box>
       </Box>
-    </AppProvider>
+    </ThemeProvider>
   );
 }

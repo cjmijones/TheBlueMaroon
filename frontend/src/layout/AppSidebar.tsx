@@ -45,6 +45,11 @@ const navItems: NavItem[] = [
     path: "/offerings/drafts",
   },
   {
+    icon: <ListIcon />,
+    name: "My bids",
+    path: "/bids",
+  },
+  {
     icon: <UserCircleIcon />,
     name: "Creator application",
     path: "/creator-application",

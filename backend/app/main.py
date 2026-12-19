@@ -9,6 +9,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.api.routes_admin import router as admin_router
 from app.api.routes_assets import router as assets_router
+from app.api.routes_auctions import router as auctions_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_chain_reservations import router as chain_reservations_router
 from app.api.routes_creator_applications import router as creator_applications_router
@@ -48,7 +49,9 @@ async def private_draft_cache_control(request: Request, call_next):
         or request.url.path == "/api/creator-application" or request.url.path.startswith("/api/creator-application/")
         or request.url.path == "/api/admin/creator-applications" or request.url.path.startswith("/api/admin/creator-applications/")
         or request.url.path == "/api/admin/offering-policy" or request.url.path == "/api/offerings/publication-policy"
-        or request.url.path == "/api/public/offerings" or request.url.path.startswith("/api/public/offerings/")):
+        or request.url.path == "/api/public/offerings" or request.url.path.startswith("/api/public/offerings/")
+        or request.url.path == "/api/auctions" or request.url.path.startswith("/api/auctions/")
+        or request.url.path.startswith("/api/offerings/")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -90,6 +93,7 @@ api_router.include_router(fractional_router)
 api_router.include_router(nfts_router)
 api_router.include_router(offerings_router)
 api_router.include_router(offering_publications_router)
+api_router.include_router(auctions_router)
 api_router.include_router(assets_router)
 api_router.include_router(portfolio_router)
 api_router.include_router(transactions_router)

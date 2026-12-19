@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+pytestmark = pytest.mark.ops
+
 
 def module():
     path = Path(__file__).resolve().parents[1] / "scripts" / "didit_readiness.py"

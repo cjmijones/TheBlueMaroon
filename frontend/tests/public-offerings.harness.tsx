@@ -38,6 +38,7 @@ async function withPage(path: string, check: (requests: Array<{ url: string; hea
       return new Promise<Response>((resolve) => { release = () => resolve(mode === "not-found" ? new Response("{}", { status: 404 }) : new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })); });
     }
     if (url.includes("/public/offerings/private")) return new Response("{}", { status: 404 });
+    if (url.includes("/public/offerings/public-1/auction")) return new Response(JSON.stringify({ offering_id: "public-1", status: "not_open", active_bid_count: 0, total_active_quantity: 0 }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("/public/offerings/public-1")) return new Response(JSON.stringify(detail), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("/public/offerings?")) return new Response(JSON.stringify({ items: [summary], total: 1 }), { status: 200, headers: { "Content-Type": "application/json" } });
     throw new Error(`Unexpected public request: ${url}`);

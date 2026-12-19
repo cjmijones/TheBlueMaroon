@@ -6,9 +6,9 @@ import { Buffer } from "buffer/";
 import { api } from "../lib/api";
 import { useWallets } from "./useWalletAPI";
 
-if (typeof globalThis.Buffer === "undefined") {
-  // @ts-expect-error browser polyfill
-  globalThis.Buffer = Buffer;
+const globalWithBuffer = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
+if (typeof globalWithBuffer.Buffer === "undefined") {
+  globalWithBuffer.Buffer = Buffer;
 }
 
 export type LinkWalletStatus = "idle" | "signing" | "posting" | "linked" | "error";

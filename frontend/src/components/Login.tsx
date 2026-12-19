@@ -1,4 +1,4 @@
-import { AppProvider } from "@toolpad/core/AppProvider";
+import { ThemeProvider } from "@mui/material/styles";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -67,7 +67,7 @@ export default function SupabaseSignInPage() {
   };
 
   return (
-    <AppProvider theme={darkTheme}>
+    <ThemeProvider theme={darkTheme}>
       <Box
         sx={{
           position: "fixed",
@@ -153,6 +153,6 @@ export default function SupabaseSignInPage() {
           </Stack>
         </Box>
       </Box>
-    </AppProvider>
+    </ThemeProvider>
   );
 }
