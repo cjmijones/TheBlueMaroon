@@ -1,8 +1,9 @@
-import { FormEvent, useState } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { FormEvent, useContext, useState } from "react";
+import { QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import PageMeta from "../../components/common/PageMeta";
 import AuctionFundingPanel from "../../components/offerings/AuctionFundingPanel";
+import { usePublicAuction } from "../../hooks/useAuctions";
 import { useSupabaseAuth } from "../../providers/SupabaseAuthProvider";
 import { formatShare, PublicOfferingError, publicOfferingClient, usePublicOffering, usePublicOfferings } from "../../hooks/usePublicOfferings";
 
@@ -11,7 +12,7 @@ const panel = "rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-7
 
 function PublicLayout({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useSupabaseAuth();
-  return <div className="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-white"><header className="border-b border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"><nav aria-label="Main navigation" className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4"><Link to="/explore" className="text-lg font-semibold">TheBlueMaroon</Link><div className="flex items-center gap-4 text-sm font-medium"><Link to="/explore">Browse offerings</Link>{isAuthenticated ? <><Link to="/bids">My bids</Link><Link to="/offerings/drafts">My offerings</Link></> : <Link to="/">Sign in</Link>}</div></nav></header><main className="mx-auto max-w-6xl px-5 py-10">{children}</main></div>;
+  return <div className="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-white"><header className="border-b border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"><nav aria-label="Main navigation" className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4"><Link to={isAuthenticated ? "/dashboard" : "/explore"} className="text-lg font-semibold">TheBlueMaroon</Link><div className="flex flex-wrap items-center gap-4 text-sm font-medium"><Link to="/explore">Browse offerings</Link>{isAuthenticated ? <><Link to="/dashboard">Dashboard</Link><Link to="/bids">My bids</Link><Link to="/offerings/drafts">My offerings</Link><Link to="/web3-commerce">Wallet & KYC</Link></> : <Link to="/">Sign in</Link>}</div></nav></header><main className="mx-auto max-w-6xl px-5 py-10">{children}</main></div>;
 }
 
 function formatTimestamp(value: string) {
@@ -42,14 +43,27 @@ function safeLink(value: string | null) {
 
 function DetailForId({ id }: { id: string }) {
   const offering = usePublicOffering(id);
+  const auction = usePublicAuction(id);
   if (!offering.isFetchedAfterMount && !offering.isError) return <PublicLayout><PageMeta title="Offering | TheBlueMaroon" description="Planned content offering." /><p>Loading offering...</p></PublicLayout>;
   if (offering.isError || !offering.data) return <PublicLayout><PageMeta title="Offering unavailable | TheBlueMaroon" description="Offering unavailable." /><div role="alert" className={panel}><h1 className="text-xl font-semibold">{offering.error instanceof PublicOfferingError && offering.error.status === 404 ? "Offering not found" : "Offering unavailable"}</h1><p className="mt-2 text-sm text-gray-600 dark:text-gray-400">This offering may not be public or may no longer be available.</p><Link to="/explore" className="mt-4 inline-block text-sm font-medium text-blue-700 underline dark:text-blue-300">Back to offerings</Link></div></PublicLayout>;
   const item = offering.data;
   const contentLink = safeLink(item.content_reference);
-  return <PublicLayout><PageMeta title={`${item.title} | TheBlueMaroon`} description={item.description.slice(0, 160) || "Planned content offering."} /><div className="space-y-6"><Link to="/explore" className="text-sm font-medium text-blue-700 underline dark:text-blue-300">Back to offerings</Link><div><p className="text-sm font-semibold text-blue-700 dark:text-blue-300">Planned content - funding not open</p><h1 className="mt-2 break-words text-3xl font-semibold">{item.title}</h1><p className="mt-2 text-gray-600 dark:text-gray-400">By {item.public_creator_name} ({item.creator_type === "business" ? "business" : "individual"} creator)</p></div><div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]"><section className={`${panel} space-y-5`}><div><h2 className="font-semibold">About the content</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">{item.description}</p></div>{contentLink && <a href={contentLink} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-medium text-blue-700 underline dark:text-blue-300">View content reference</a>}<div><h2 className="font-semibold">Proposed expense categories and caps</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">{item.expense_policy}</p></div><div><h2 className="font-semibold">Terms record</h2><p className="mt-2 break-all text-xs text-gray-500">Policy version {item.policy_version} - terms hash {item.terms_hash}</p></div></section><aside className={`${panel} space-y-3`}><h2 className="font-semibold">Proposed terms</h2><dl className="space-y-3 text-sm"><div><dt className="text-gray-500">Profit share offered</dt><dd>{formatShare(item.revenue_share_bps)}</dd></div><div><dt className="text-gray-500">Rights duration</dt><dd>{item.duration_months} months</dd></div><div><dt className="text-gray-500">Funding target</dt><dd>{item.funding_target} {item.proposed_payment_asset}</dd></div><div><dt className="text-gray-500">Funding maximum</dt><dd>{item.funding_maximum} {item.proposed_payment_asset}</dd></div><div><dt className="text-gray-500">Proposed deadline</dt><dd>{formatTimestamp(item.funding_deadline)}</dd></div><div><dt className="text-gray-500">Published</dt><dd>{formatTimestamp(item.published_at)}</dd></div></dl><AuctionFundingPanel offeringId={item.id} termsHash={item.terms_hash} paymentAssetLabel={item.proposed_payment_asset} /></aside></div></div></PublicLayout>;
+  const statusBanner = auction.data?.status === "open"
+    ? "Planned content - auction open"
+    : auction.data?.status === "closed_funded"
+      ? "Planned content - funded"
+      : auction.data?.status === "closed_failed"
+        ? "Planned content - target missed"
+        : "Planned content - funding not open";
+  return <PublicLayout><PageMeta title={`${item.title} | TheBlueMaroon`} description={item.description.slice(0, 160) || "Planned content offering."} /><div className="space-y-6"><Link to="/explore" className="text-sm font-medium text-blue-700 underline dark:text-blue-300">Back to offerings</Link><div><p className="text-sm font-semibold text-blue-700 dark:text-blue-300">{statusBanner}</p><h1 className="mt-2 break-words text-3xl font-semibold">{item.title}</h1><p className="mt-2 text-gray-600 dark:text-gray-400">By {item.public_creator_name} ({item.creator_type === "business" ? "business" : "individual"} creator)</p></div><div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]"><section className={`${panel} space-y-5`}><div><h2 className="font-semibold">About the content</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">{item.description}</p></div>{contentLink && <a href={contentLink} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-medium text-blue-700 underline dark:text-blue-300">View content reference</a>}<div><h2 className="font-semibold">Proposed expense categories and caps</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">{item.expense_policy}</p></div><div><h2 className="font-semibold">Terms record</h2><p className="mt-2 break-all text-xs text-gray-500">Policy version {item.policy_version} - terms hash {item.terms_hash}</p></div></section><aside className={`${panel} space-y-3`}><h2 className="font-semibold">Proposed terms</h2><dl className="space-y-3 text-sm"><div><dt className="text-gray-500">Profit share offered</dt><dd>{formatShare(item.revenue_share_bps)}</dd></div><div><dt className="text-gray-500">Rights duration</dt><dd>{item.duration_months} months</dd></div><div><dt className="text-gray-500">Funding target</dt><dd>{item.funding_target} {item.proposed_payment_asset}</dd></div><div><dt className="text-gray-500">Funding maximum</dt><dd>{item.funding_maximum} {item.proposed_payment_asset}</dd></div><div><dt className="text-gray-500">Proposed deadline</dt><dd>{formatTimestamp(item.funding_deadline)}</dd></div><div><dt className="text-gray-500">Published</dt><dd>{formatTimestamp(item.published_at)}</dd></div></dl><AuctionFundingPanel offeringId={item.id} termsHash={item.terms_hash} paymentAssetLabel={item.proposed_payment_asset} /></aside></div></div></PublicLayout>;
 }
 
 function Detail() { const { id = "" } = useParams(); return <DetailForId key={id} id={id} />; }
 
-export function PublicCatalog() { return <QueryClientProvider client={publicOfferingClient}><Catalog /></QueryClientProvider>; }
-export function PublicOfferingPage() { return <QueryClientProvider client={publicOfferingClient}><Detail /></QueryClientProvider>; }
+function WithOptionalQueryClient({ children }: { children: React.ReactNode }) {
+  const existing = useContext(QueryClientContext);
+  return existing ? <>{children}</> : <QueryClientProvider client={publicOfferingClient}>{children}</QueryClientProvider>;
+}
+
+export function PublicCatalog() { return <WithOptionalQueryClient><Catalog /></WithOptionalQueryClient>; }
+export function PublicOfferingPage() { return <WithOptionalQueryClient><Detail /></WithOptionalQueryClient>; }

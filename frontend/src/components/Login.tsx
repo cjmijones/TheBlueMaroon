@@ -1,13 +1,16 @@
 import { ThemeProvider } from "@mui/material/styles";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { FormEvent, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate, useSearchParams } from "react-router-dom";
 
 import darkTheme from "../css-styles/darkTheme";
 import { useSupabaseAuth } from "../providers/SupabaseAuthProvider";
 
 export default function SupabaseSignInPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextRaw = searchParams.get("next");
+  const nextPath = nextRaw && nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : "/dashboard";
   const {
     isAuthenticated,
     signInWithPassword,
@@ -22,9 +25,9 @@ export default function SupabaseSignInPage() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate("/dashboard");
+      navigate(nextPath);
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, navigate, nextPath]);
 
   const submit = async (mode: "signin" | "signup") => {
     setPending(true);
@@ -33,14 +36,14 @@ export default function SupabaseSignInPage() {
     try {
       if (mode === "signin") {
         await signInWithPassword(email, password);
-        navigate("/dashboard");
+        navigate(nextPath);
       } else {
         const result = await signUpWithPassword(email, password);
         if (result.needsEmailConfirmation) {
           setNotice("Check your email to confirm your account before signing in.");
           return;
         }
-        navigate("/dashboard");
+        navigate(nextPath);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed");
@@ -97,7 +100,7 @@ export default function SupabaseSignInPage() {
                 TheBlueMaroon
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Sign in with Supabase Auth
+                Sign in to manage offerings, bids, and profit distributions
               </Typography>
             </Box>
 
@@ -149,6 +152,9 @@ export default function SupabaseSignInPage() {
               fullWidth
             >
               Continue with Google
+            </Button>
+            <Button component={RouterLink} to="/explore" variant="text" size="small" fullWidth>
+              Browse public offerings
             </Button>
           </Stack>
         </Box>

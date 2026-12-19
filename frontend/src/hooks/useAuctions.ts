@@ -86,7 +86,7 @@ export function usePublicAuction(offeringId: string) {
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
-      if (!response.ok) {
+      if (response.status === 404) {
         return {
           offering_id: offeringId,
           status: "not_open",
@@ -110,6 +110,9 @@ export function usePublicAuction(offeringId: string) {
           remaining_fractions: null,
         };
       }
+      if (!response.ok) {
+        throw new Error(`Unable to load auction status (${response.status})`);
+      }
       return response.json() as Promise<PublicAuction>;
     },
     retry: false,
@@ -127,10 +130,10 @@ export function useMyBids(enabled = true) {
   });
 }
 
-export function useLinkedWallets(enabled: boolean) {
+export function useLinkedWallets(userId: string | undefined, enabled: boolean) {
   return useQuery({
-    queryKey: ["auction-linked-wallets"],
-    enabled,
+    queryKey: ["auction-linked-wallets", userId],
+    enabled: Boolean(userId) && enabled,
     queryFn: async () => {
       const { data } = await api.get<{ address: string; is_primary: boolean }[]>("/wallets/");
       return data;

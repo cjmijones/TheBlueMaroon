@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useAccount, useChainId } from "wagmi";
 import { CreatedAsset, usePortfolio } from "../../hooks/usePortfolio";
+import { useMyBids } from "../../hooks/useAuctions";
 import EmptyState from "../../components/ui/empty/EmptyState";
 import Button from "../../components/ui/button/Button";
 import Badge from "../../components/ui/badge/Badge";
@@ -24,6 +25,8 @@ export default function PortfolioDashboard() {
   const appDefaultChainId = useChain();
   const effectiveChainId = walletChainId ?? appDefaultChainId;
   const { data, isLoading, error } = usePortfolio(address, effectiveChainId);
+  const myBids = useMyBids();
+  const allocatedPositions = (myBids.data ?? []).filter((bid) => bid.status === "allocated" && (bid.allocated_quantity ?? 0) > 0);
 
   if (isLoading) {
     return (
@@ -160,17 +163,42 @@ export default function PortfolioDashboard() {
       </div>
 
       <section className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-white">
-          Fractional Positions
-        </h2>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Fractional token holdings and sale proceeds.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900 dark:text-white">
+              Fractional Positions & Auction Allocations
+            </h2>
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Allocated offering fractions and revenue-right positions.
+            </p>
+          </div>
+          <Link to="/bids" className="text-sm font-medium text-blue-700 underline dark:text-blue-300">
+            View all bids & payouts
+          </Link>
+        </div>
         <div className="mt-5">
-          <EmptyState
-            title="No fractional positions yet"
-            body="Future purchases and creator-retained shares will appear here."
-          />
+          {allocatedPositions.length === 0 ? (
+            <EmptyState
+              title="No fractional positions yet"
+              body="Place bids on open offerings in Explore to acquire revenue-right fractions."
+            />
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {allocatedPositions.map((pos) => (
+                <div key={pos.id} className="rounded-lg border border-gray-200 p-4 text-sm dark:border-gray-700">
+                  <Link to={`/offerings/${encodeURIComponent(pos.offering_id)}`} className="font-semibold text-gray-900 hover:underline dark:text-white">
+                    {pos.offering_title || `Offering ${pos.offering_id.slice(0, 8)}`}
+                  </Link>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {pos.allocated_quantity} fractions allocated - {pos.accepted_principal ?? "0"} {pos.payment_asset_label}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {pos.tokens_locked ? "Funding lock active" : "Funding lock cleared"}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </div>

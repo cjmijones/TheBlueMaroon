@@ -22,6 +22,7 @@ from .creator_application import CreatorApplication, CreatorApplicationEvent
 from .offering_publication import OfferingPolicy, OfferingPolicyState, OfferingPublication
 from .journal import Asset, Account, Journal, JournalEntry
 from .auction import OfferingAuction, AuctionBidRecord
+from .servicing import MonthlyReport, DistributionEntitlement
 
 __all__ = [
     "Base","User","Wallet","Transaction","Address","SocialLink",
@@ -31,4 +32,5 @@ __all__ = [
     "OfferingPolicy", "OfferingPolicyState", "OfferingPublication",
     "Asset", "Account", "Journal", "JournalEntry",
     "OfferingAuction", "AuctionBidRecord",
+    "MonthlyReport", "DistributionEntitlement",
 ]

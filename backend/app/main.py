@@ -20,6 +20,7 @@ from app.api.routes_nfts import router as nfts_router
 from app.api.routes_offerings import router as offerings_router
 from app.api.routes_offering_publications import router as offering_publications_router
 from app.api.routes_portfolio import router as portfolio_router
+from app.api.routes_servicing import router as servicing_router
 from app.api.routes_transactions import router as transactions_router
 from app.api.routes_username import router as user_router
 from app.api.routes_wallets import router as wallet_router
@@ -51,6 +52,7 @@ async def private_draft_cache_control(request: Request, call_next):
         or request.url.path == "/api/admin/offering-policy" or request.url.path == "/api/offerings/publication-policy"
         or request.url.path == "/api/public/offerings" or request.url.path.startswith("/api/public/offerings/")
         or request.url.path == "/api/auctions" or request.url.path.startswith("/api/auctions/")
+        or request.url.path == "/api/servicing" or request.url.path.startswith("/api/servicing/")
         or request.url.path.startswith("/api/offerings/")):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -94,6 +96,7 @@ api_router.include_router(nfts_router)
 api_router.include_router(offerings_router)
 api_router.include_router(offering_publications_router)
 api_router.include_router(auctions_router)
+api_router.include_router(servicing_router)
 api_router.include_router(assets_router)
 api_router.include_router(portfolio_router)
 api_router.include_router(transactions_router)

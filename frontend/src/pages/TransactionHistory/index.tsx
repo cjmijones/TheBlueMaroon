@@ -1,8 +1,24 @@
-/* --------------------------------------------------------------
-   pages/TransactionHistory/index.tsx
--------------------------------------------------------------- */
 import { useTransactions } from "../../hooks/useTransactions";
-import CsvExportButton from "../../components/Portfolio/CsvExportButton";
+
+function exportTransactionsCsv(rows: Array<Record<string, unknown>>) {
+  if (!rows.length) return;
+  const headers = Object.keys(rows[0]);
+  const lines = [
+    headers.join(","),
+    ...rows.map((row) =>
+      headers
+        .map((key) => `"${String(row[key] ?? "").replace(/"/g, '""')}"`)
+        .join(","),
+    ),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "transactions.csv";
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function TransactionHistory() {
   const { data, isLoading } = useTransactions();
@@ -10,7 +26,15 @@ export default function TransactionHistory() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">Transaction History</h2>
-        {data && <CsvExportButton data={data} />}
+        {data && data.length > 0 && (
+          <button
+            type="button"
+            onClick={() => exportTransactionsCsv(data as unknown as Array<Record<string, unknown>>)}
+            className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+          >
+            Export CSV
+          </button>
+        )}
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">

@@ -2,28 +2,45 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import PageMeta from "../../components/common/PageMeta";
 import { extractApiError, useCancelBid, useMyBids } from "../../hooks/useAuctions";
+import { useClaimEntitlement, useMyEntitlements } from "../../hooks/useServicing";
 
 const panel = "rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-900";
 const secondary = "rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800";
 
 function badgeClass(status: string) {
-  if (status === "allocated") return "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200";
-  if (status === "active") return "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200";
-  if (status === "refund_due") return "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200";
+  if (status === "allocated" || status === "paid") return "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200";
+  if (status === "active" || status === "payable") return "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200";
+  if (status === "refund_due" || status === "held_ineligible") return "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200";
   return "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300";
 }
 
 export default function MyBidsPage() {
   const bids = useMyBids();
+  const entitlements = useMyEntitlements();
   const cancelBid = useCancelBid();
+  const claimEntitlement = useClaimEntitlement();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   const onCancel = async (offeringId: string, bidId: string) => {
     setErrorMsg(null);
+    setNoticeMsg(null);
     try {
       await cancelBid.mutateAsync({ offeringId, bidId });
+      setNoticeMsg("Bid cancelled and refund obligation recorded.");
     } catch (error) {
       setErrorMsg(extractApiError(error, "Could not cancel bid."));
+    }
+  };
+
+  const onClaim = async (entitlementId: string) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      await claimEntitlement.mutateAsync(entitlementId);
+      setNoticeMsg("Payout claimed and recorded in the financial journal.");
+    } catch (error) {
+      setErrorMsg(extractApiError(error, "Could not claim payout."));
     }
   };
 
@@ -43,6 +60,7 @@ export default function MyBidsPage() {
       </div>
 
       {errorMsg && <div role="alert" className={`${panel} text-sm text-red-700 dark:text-red-300`}>{errorMsg}</div>}
+      {noticeMsg && <div role="status" className={`${panel} text-sm text-green-700 dark:text-green-300`}>{noticeMsg}</div>}
 
       {bids.isLoading ? (
         <p className="text-sm text-gray-500">Loading bids...</p>
@@ -123,6 +141,76 @@ export default function MyBidsPage() {
           ))}
         </div>
       )}
+
+      <section className="space-y-4 pt-2">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Monthly profit distributions</h2>
+          <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            Holder entitlements from funded creator monthly reports. Held payouts remain preserved until eligibility is restored.
+          </p>
+        </div>
+        {entitlements.isLoading ? (
+          <p className="text-sm text-gray-500">Loading distributions...</p>
+        ) : (entitlements.data?.length ?? 0) === 0 ? (
+          <div className={panel}>
+            <p className="text-sm text-gray-600 dark:text-gray-400">No monthly profit distributions recorded yet.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {entitlements.data!.map((ent) => (
+              <article key={ent.id} className={`${panel} space-y-3`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <Link
+                      to={`/offerings/${encodeURIComponent(ent.offering_id)}`}
+                      className="text-base font-semibold text-gray-900 hover:underline dark:text-white"
+                    >
+                      {ent.offering_title || `Offering ${ent.offering_id.slice(0, 8)}`}
+                    </Link>
+                    <p className="text-xs text-gray-500">
+                      Period {ent.period_month} - Snapshot {ent.snapshot_fractions} fractions
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${badgeClass(ent.status)}`}>
+                    {ent.status.replace("_", " ")}
+                  </span>
+                </div>
+                <dl className="grid gap-3 text-sm sm:grid-cols-3">
+                  <div>
+                    <dt className="text-xs text-gray-500">Gross entitlement</dt>
+                    <dd className="font-medium">{ent.gross_entitlement} {ent.payment_asset_label}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-gray-500">Distribution fee</dt>
+                    <dd className="font-medium">{ent.distribution_fee} {ent.payment_asset_label}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-gray-500">Net payout</dt>
+                    <dd className="font-medium">{ent.net_payout} {ent.payment_asset_label}</dd>
+                  </div>
+                </dl>
+                {(ent.status === "payable" || ent.status === "held_ineligible") && (
+                  <div className="flex items-center justify-between border-t border-gray-100 pt-2 text-xs text-gray-500 dark:border-gray-800">
+                    <span>
+                      {ent.status === "held_ineligible"
+                        ? "Held due to KYC or wallet eligibility — claim once restored."
+                        : "Ready to claim."}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={claimEntitlement.isPending}
+                      onClick={() => void onClaim(ent.id)}
+                      className={secondary}
+                    >
+                      {claimEntitlement.isPending ? "Claiming..." : "Claim payout"}
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { ShieldCheck } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { useCreatorReadiness } from "../../hooks/useCreatorReadiness";
 import { useStartKyc } from "../../hooks/useKyc";
@@ -57,6 +58,14 @@ export default function CreatorReadinessPanel() {
           >
             {readiness.canUseCreatorActions ? "Ready" : "Blocked"}
           </Badge>
+          {!readiness.hasCreatorRole && (
+            <Link
+              to="/creator-application"
+              className="inline-flex items-center rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+            >
+              Apply as creator
+            </Link>
+          )}
           {canStartKyc && (
             <Button
               size="sm"

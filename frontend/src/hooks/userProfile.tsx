@@ -1,5 +1,4 @@
-// hooks/userProfile.tsx
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { UserProfile } from "../types";
 import { api } from "../lib/api";
 import { useSupabaseAuth } from "../providers/SupabaseAuthProvider";
@@ -7,24 +6,17 @@ import { useSupabaseAuth } from "../providers/SupabaseAuthProvider";
 export function useUserProfile(): UserProfile | null {
   const { user } = useSupabaseAuth();
   const userId = user?.id;
-  const [result, setResult] = useState<{ userId: string; profile: UserProfile } | null>(null);
 
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
+  const query = useQuery({
+    queryKey: ["user-profile", userId],
+    enabled: Boolean(userId),
+    queryFn: async () => {
+      const response = await api.get<UserProfile>("/me");
+      return response.data;
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
 
-    const fetchProfile = async () => {
-      try {
-        const response = await api.get("/me");
-        if (!cancelled) setResult({ userId, profile: response.data });
-      } catch (err) {
-        if (!cancelled) console.error("Error fetching user profile", err);
-      }
-    };
-
-    void fetchProfile();
-    return () => { cancelled = true; };
-  }, [userId]);
-
-  return result && result.userId === userId ? result.profile : null;
+  return userId ? (query.data ?? null) : null;
 }

@@ -1,6 +1,8 @@
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSupabaseAuth } from "../../providers/SupabaseAuthProvider";
+import { useUserProfile } from "../../hooks/userProfile";
+import MonthlyReportsPanel from "./MonthlyReportsPanel";
 import {
   extractApiError,
   useCloseAuction,
@@ -23,12 +25,20 @@ export default function AuctionFundingPanel({
   termsHash: string;
   paymentAssetLabel: string;
 }) {
-  const { isAuthenticated } = useSupabaseAuth();
+  const { isAuthenticated, user } = useSupabaseAuth();
+  const profile = useUserProfile();
   const auctionQuery = usePublicAuction(offeringId);
-  const walletsQuery = useLinkedWallets(isAuthenticated);
+  const walletsQuery = useLinkedWallets(user?.id, isAuthenticated);
   const openAuction = useOpenAuction(offeringId);
   const placeBid = usePlaceBid(offeringId);
   const closeAuction = useCloseAuction(offeringId);
+
+  const isCreatorOrAdmin = Boolean(
+    profile?.roles?.includes("admin")
+    || profile?.roles?.includes("creator")
+    || profile?.capabilities?.can_create_asset,
+  );
+  const kycClear = profile?.verification?.kyc_status === "clear";
 
   const [supply, setSupply] = useState("1000");
   const [feeBps, setFeeBps] = useState("250");
@@ -109,11 +119,22 @@ export default function AuctionFundingPanel({
     }
   };
 
+  if (auctionQuery.isError) {
+    return (
+      <div role="alert" className="space-y-2 border-t border-gray-200 pt-3 text-xs dark:border-gray-700">
+        <p className="text-red-600 dark:text-red-400">Could not load auction status.</p>
+        <button type="button" onClick={() => void auctionQuery.refetch()} className={secondaryButton}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   if (status === "not_open") {
     return (
       <div className="space-y-3 border-t border-gray-200 pt-3 dark:border-gray-700">
         <p className="text-sm font-medium">Funding is not open.</p>
-        {isAuthenticated && (
+        {isAuthenticated && isCreatorOrAdmin && (
           <details className="rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700">
             <summary className="cursor-pointer font-medium text-blue-700 dark:text-blue-300">
               Creator / Admin: open auction
@@ -167,6 +188,12 @@ export default function AuctionFundingPanel({
 
         {isAuthenticated ? (
           <>
+            {profile && !kycClear && (
+              <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+                Identity verification (KYC) is required before bidding.{" "}
+                <Link to="/web3-commerce" className="font-medium underline">Complete KYC & wallet setup</Link>
+              </p>
+            )}
             <form onSubmit={handleBid} className="space-y-2">
               <label className="block">
                 <span className="text-xs text-gray-500">Quantity (fractions)</span>
@@ -230,17 +257,19 @@ export default function AuctionFundingPanel({
               </button>
             </form>
 
-            <div className="pt-2">
-              <button type="button" onClick={() => void handleClose()} disabled={closeAuction.isPending} className={secondaryButton}>
-                {closeAuction.isPending ? "Closing..." : "Creator / Admin: close and allocate"}
-              </button>
-            </div>
+            {isCreatorOrAdmin && (
+              <div className="pt-2">
+                <button type="button" onClick={() => void handleClose()} disabled={closeAuction.isPending} className={secondaryButton}>
+                  {closeAuction.isPending ? "Closing..." : "Creator / Admin: close and allocate"}
+                </button>
+              </div>
+            )}
             <Link to="/bids" className="block text-center text-xs font-medium text-blue-700 underline dark:text-blue-300">
               View my bids & allocations
             </Link>
           </>
         ) : (
-          <Link to="/" className="block text-center text-sm font-medium text-blue-700 underline dark:text-blue-300">
+          <Link to={`/?next=${encodeURIComponent(`/offerings/${offeringId}`)}`} className="block text-center text-sm font-medium text-blue-700 underline dark:text-blue-300">
             Sign in to place a bid
           </Link>
         )}
@@ -262,9 +291,16 @@ export default function AuctionFundingPanel({
         <div className="flex justify-between"><dt className="text-gray-500">Creator net proceeds</dt><dd>{auction?.creator_net_proceeds ?? "0"} {assetLabel}</dd></div>
         <div className="flex justify-between"><dt className="text-gray-500">Remaining fractions</dt><dd>{auction?.remaining_fractions ?? 0}</dd></div>
       </dl>
+      {isAuthenticated && status === "closed_funded" && (
+        <MonthlyReportsPanel
+          offeringId={offeringId}
+          assetLabel={assetLabel}
+          isCreatorOrAdmin={isCreatorOrAdmin}
+        />
+      )}
       {isAuthenticated && (
         <Link to="/bids" className="block text-xs font-medium text-blue-700 underline dark:text-blue-300">
-          View my allocations & refunds
+          View my allocations & payouts
         </Link>
       )}
     </div>
