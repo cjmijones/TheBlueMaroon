@@ -37,6 +37,9 @@ class FakeDb:
     async def commit(self):
         self.commits += 1
 
+    async def get(self, model, key, **kwargs):
+        return object()
+
 
 class FakeUser:
     id = "user-123"
@@ -140,10 +143,14 @@ def test_create_fractional_listing_rejects_missing_kyc(monkeypatch):
 
 def test_finalize_fractional_listing_updates_exact_matching_draft(monkeypatch):
     allow_creator_kyc(monkeypatch)
+    async def fake_verify(*args):
+        return None
+    monkeypatch.setattr(routes_fractional, "verify_vault_transaction", fake_verify)
     db = FakeDb(
         results=[
             FakeResult(first=None),
             FakeResult(first=FakeRow(id=12, vault=None)),
+            FakeResult(first=FakeRow(id=12)),
         ]
     )
 
@@ -160,6 +167,76 @@ def test_finalize_fractional_listing_updates_exact_matching_draft(monkeypatch):
     assert db.commits == 1
     assert db.params[-1]["id"] == 12
     assert db.params[-1]["vault"] == "0x3333333333333333333333333333333333333333"
+
+
+def test_finalize_never_activates_when_verification_fails(monkeypatch):
+    allow_creator_kyc(monkeypatch)
+    async def reject(*args):
+        raise HTTPException(status_code=400, detail="Invalid transaction")
+    monkeypatch.setattr(routes_fractional, "verify_vault_transaction", reject)
+    db = FakeDb(results=[FakeResult(first=None), FakeResult(first=FakeRow(id=12))])
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes_fractional.finalize_fractional_listing(
+            vault="0x" + "3" * 40,
+            body=FractionalFinalize(tx_hash="0x" + "a" * 64),
+            db=db,
+            user=FakeUser(),
+        ))
+    assert exc.value.status_code == 400
+    assert db.commits == 0
+
+
+@pytest.mark.parametrize("chain,creator,expected", [
+    ("0xaa36a7", "0x" + "2" * 40, None),
+    ("0x1", "0x" + "2" * 40, 503),
+    ("0xaa36a7", None, 400),
+    ("0xaa36a7", "0x" + "4" * 40, 403),
+])
+def test_verify_vault_transaction_checks_rpc_and_creator(monkeypatch, chain, creator, expected):
+    async def finalized(*args): return None
+    monkeypatch.setattr(routes_fractional, "require_finalized_receipt", finalized)
+    calls = []
+
+    class Response:
+        def __init__(self, result):
+            self.result = result
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"result": self.result}
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json):
+            calls.append(json["method"])
+            return Response(chain if json["method"] == "eth_chainId" else {"status": "0x1"})
+
+    async def linked(db, user_id, address):
+        if address != "0x" + "2" * 40:
+            raise HTTPException(403, "Wallet is not linked")
+
+    monkeypatch.setattr(routes_fractional.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(routes_fractional, "CHAINS", lambda: {11155111: {"factory": "factory", "alchemy": "rpc"}})
+    monkeypatch.setattr(routes_fractional, "match_vault_created", lambda *args, **kwargs: creator)
+    monkeypatch.setattr(routes_fractional, "require_linked_wallet", linked)
+    draft = FakeRow(chain_id=11155111, nft_contract="nft", token_id=7, shares=100)
+    if expected is None:
+        asyncio.run(routes_fractional.verify_vault_transaction(FakeDb(), "user-123", draft, "vault", "tx"))
+        assert calls == ["eth_chainId", "eth_getTransactionReceipt"]
+    else:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(routes_fractional.verify_vault_transaction(FakeDb(), "user-123", draft, "vault", "tx"))
+        assert exc.value.status_code == expected
 
 
 def test_finalize_fractional_listing_rejects_already_active_vault(monkeypatch):

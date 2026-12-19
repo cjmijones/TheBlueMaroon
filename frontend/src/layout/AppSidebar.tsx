@@ -35,9 +35,19 @@ const navItems: NavItem[] = [
     path: "/dashboard",
   },
   {
-    icon: <EnvelopeIcon />,      // Explore / Discover
+    icon: <EnvelopeIcon />,
     name: "Explore",
     path: "/explore",
+  },
+  {
+    icon: <BoxCubeIcon />,
+    name: "My offerings",
+    path: "/offerings/drafts",
+  },
+  {
+    icon: <UserCircleIcon />,
+    name: "Creator application",
+    path: "/creator-application",
   },
   {
     icon: <PieChartIcon />,      // Portfolio summary

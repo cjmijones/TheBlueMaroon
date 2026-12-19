@@ -1,4 +1,3 @@
-// components/cards/MintNftCard.tsx
 import { useState } from "react";
 
 import { useMintNft } from "../../hooks/useMintNft";
@@ -6,16 +5,17 @@ import Button from "../ui/button/Button";
 import InputField from "../form/input/InputField";
 import FileInput from "../form/input/FileInput";
 import { normalizeMintError, validateMintImage } from "./mintValidation";
+import PendingChainAction from "./PendingChainAction";
 
 export default function MintNftCard() {
-  const { mutateAsync, isPending, isReady, error, errorMsg, stageLabel, walletControl } =
+  const { mutateAsync, isPending, isReady, error, errorMsg, stageLabel, walletControl, pendingAction, resumePending, updateSavedHash } =
     useMintNft();
   const [file, setFile] = useState<File>();
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
   const fileError = submitAttempted ? validateMintImage(file) : null;
   const mutationError = error ? normalizeMintError(error) : null;
-  const canSubmit = isReady && !isPending && !fileError && Boolean(file);
+  const canSubmit = isReady && !isPending && !pendingAction && !fileError && Boolean(file);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,8 +40,7 @@ export default function MintNftCard() {
         <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90">
           Mint&nbsp;New&nbsp;NFT
         </h2>
-
-        {/* inline warning when chain/env not ready */}
+        {pendingAction && <PendingChainAction action={pendingAction} busy={isPending} disabled={!isReady} onResume={resumePending} onUpdateHash={updateSavedHash} />}
         {!isReady && (
           <p className="rounded-lg bg-yellow-50 p-3 text-sm text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200">
             {walletControl.status === "linked_ready" ? errorMsg : walletControl.message}
@@ -53,10 +52,7 @@ export default function MintNftCard() {
             {mutationError}
           </p>
         )}
-
-        {/* -------------------- inputs -------------------- */}
         <div className="grid gap-4 sm:grid-cols-2">
-          {/* name */}
           <InputField
             name="name"
             placeholder="Name"
@@ -64,8 +60,6 @@ export default function MintNftCard() {
             disabled={!isReady || isPending}
             className="w-full"
           />
-
-          {/* description */}
           <InputField
             name="description"
             placeholder="Description"
@@ -73,8 +67,6 @@ export default function MintNftCard() {
             disabled={!isReady || isPending}
             className="w-full"
           />
-
-          {/* image file picker (spans both columns) */}
           <FileInput
             name="image"
             accept="image/png,image/jpeg,image/webp,image/gif"
@@ -90,8 +82,6 @@ export default function MintNftCard() {
             {fileError}
           </p>
         )}
-
-        {/* submit */}
         <Button
           type="submit"
           disabled={!canSubmit}

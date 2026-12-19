@@ -14,6 +14,7 @@ export type FractionalizeStage =
   | "vault_submitted"
   | "confirming_vault"
   | "finalizing_listing"
+  | "awaiting_finality"
   | "active"
   | "failed";
 
@@ -28,6 +29,7 @@ export const fractionalizeStageLabels: Record<FractionalizeStage, string> = {
   vault_submitted: "Vault transaction submitted...",
   confirming_vault: "Confirming vault...",
   finalizing_listing: "Finalizing listing...",
+  awaiting_finality: "Waiting for chain finality",
   active: "Vault active",
   failed: "Fractionalization failed",
 };

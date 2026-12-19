@@ -325,3 +325,42 @@ Expected: build pass.
 
 Mark completed KYC/wallet tasks and add any follow-up gaps discovered during implementation.
 
+### Follow-up: KYC Webhook Security
+
+- [ ] Reconcile the configured Didit API version and actual webhook payload with the current provider documentation before changing the integration. The existing handler expects a nested `session`, while current documentation shows a different envelope.
+- [ ] Authenticate a timestamp included in the signed payload, bind events to the active session stored when that session is created, and protect against replay and out-of-order status changes with durable state and transactional updates.
+- [ ] Test provider retries, stale events, session replacement, and role revocation. Verify against the provider's sandbox before enabling KYC for real users.
+- [ ] Treat the existing webhook as unsuitable for production until these protections are implemented and verified.
+
+### 2026-10-31 Local KYC Hardening
+
+- [x] Persist the locally initiated session ID before returning its hosted URL. Replacing a session clears prior approval and revokes KYC-derived membership in the same transaction.
+- [x] Serialize session creation and webhook updates through a parent-user row lock. Refresh verification state after acquiring the lock, including already-cached ORM rows.
+- [x] Require a fresh timestamp inside the signed JSON for V2 and legacy raw-body signatures. An unsigned header cannot refresh an expired signed body. Ambiguous JSON, unsupported payload shapes, and invalid AML scores fail validation.
+- [x] Reject callbacks for missing, unbound, or superseded sessions. Fetch the active session's current provider decision under the lock instead of applying the callback's embedded decision. Signed delivery time is not a decision version.
+- [x] Make repeated decisions idempotent. Current rejection/review removes clearance; unavailable or unsupported reconciliation suspends existing clearance and revokes membership before returning retryable HTTP 503.
+- [x] Verify concurrent starts, stale ORM refresh after session replacement, duplicate callbacks, and committed revocation using an isolated disposable Docker Postgres database.
+
+The first local hardening pass retained the legacy provider adapter. That adapter has now been replaced by the V3 integration documented in `docs/didit-v3.md`; its earlier legacy payload assumptions are historical.
+
+The V3 migration uses [current webhook envelopes](https://docs.didit.me/integration/webhooks), [API-key session creation](https://docs.didit.me/sessions-api/create-session), and validated plural identity/AML reports. Provider reconciliation remains bounded to three seconds. The user now authorizes Live, and local configuration matches the verified Live key. The selected published KYC workflow still lacks AML, so new session creation remains disabled pending workflow and webhook readiness. Failed reconciliation can temporarily suspend an approved user until a later successful callback or controlled reconciliation restores it.
+
+Verification commands:
+
+```powershell
+.\backend\scripts\verify_quiet.ps1
+$env:BLUEMAROON_KYC_POSTGRES_TEST='1'
+.\backend\scripts\verify_quiet.ps1
+```
+
+The opt-in checks require Docker and an already-cached `postgres:16-alpine` image. They create a random loopback port and disposable database, then remove the generated container and volumes. They do not use configured application database URLs. Windows sandbox restrictions blocked Python's asyncio socket-pair initialization and Docker's named pipe; verification succeeded outside that sandbox.
+
+Final local result: the full backend suite with the Postgres opt-in enabled passed 164 tests (34 warnings). The focused KYC run passed 65 tests, including three Postgres scenarios. Independent security review found no remaining blocking issues after fixing retained approval on provider reconciliation failure. These results verify local behavior with mocked provider responses, not real Didit compatibility.
+
+The subsequent V3 migration, pending-state correction, environment check before returning hosted URLs, and disabled-by-default session creation passed the full backend suite: 233 tests, including the three disposable Postgres scenarios. Independent review found no remaining blocking KYC issues in the migration and environment safeguard. These newer results supersede the earlier 164-test checkpoint.
+
+### Follow-up: Fractionalization Finality
+
+- [x] New confirmations on Mainnet and Sepolia require finalized canonical receipts; pending hashes and browser recovery are implemented. See `docs/chain-finality.md`.
+- [ ] Reconcile older confirmed/incomplete records and define operator handling for catastrophic finalized-chain rollback. Real-wallet replacement and funded end-to-end verification remain open.
+

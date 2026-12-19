@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     media_root: str = "media"
     nft_max_image_bytes: int = 10 * 1024 * 1024
     nft_allowed_image_types: List[str] = ["image/png", "image/jpeg", "image/webp", "image/gif"]
+    chain_submissions_paused: bool = False
+    chain_confirmations_paused: bool = False
+    chain_recovery_enabled: bool = False
 
     supabase_url: str | None = None
     supabase_jwks_url: str | None = None
@@ -24,12 +27,12 @@ class Settings(BaseSettings):
     supabase_jwt_audience: str = "authenticated"
     supabase_jwt_algorithms: List[str] = ["RS256", "ES256"]
 
-    didit_client_id: str
-    didit_client_secret: str
-    didit_api_key: str
-    didit_webhook_secret: str
-    didit_token_base_url: str
-    didit_verify_base_url: str
+    didit_api_key: str = ""
+    didit_webhook_secret: str = ""
+    didit_verify_base_url: str = "https://verification.didit.me"
+    didit_workflow_id: str | None = None
+    didit_environment: Literal["sandbox", "live"] | None = None
+    didit_session_creation_enabled: bool = False
 
     database_url: Optional[str] = None
     neon_database_url: Optional[str] = None

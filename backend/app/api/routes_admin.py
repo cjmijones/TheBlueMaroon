@@ -87,7 +87,7 @@ async def list_admin_users(
     del admin
 
     statement = _with_admin_user_loads(
-        select(User).order_by(User.created_at.desc()).limit(limit).offset(offset)
+        select(User).order_by(User.created_at.desc(), User.id).limit(limit).offset(offset)
     )
     if q:
         pattern = f"%{q.lower()}%"

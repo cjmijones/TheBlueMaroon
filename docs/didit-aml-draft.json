@@ -1,0 +1,13 @@
+{
+  "workflow_label": "TheBlueMaroon KYC and AML draft",
+  "status": "draft",
+  "is_default": false,
+  "is_desktop_allowed": true,
+  "features": [
+    { "feature": "OCR" },
+    { "feature": "LIVENESS" },
+    { "feature": "FACE_MATCH" },
+    { "feature": "AML" },
+    { "feature": "IP_ANALYSIS" }
+  ]
+}

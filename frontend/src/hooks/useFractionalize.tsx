@@ -1,309 +1,127 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import {
-  useAccount,
-  useSwitchChain,
-  useWriteContract,
-  usePublicClient,
-  useChainId,
-} from "wagmi";
-import type { TransactionReceipt } from "viem";
+import { useAccount, useChainId, usePublicClient, useWriteContract } from "wagmi";
 import { toast } from "sonner";
-
 import VAULT_FACTORY_ABI from "../abi/VaultFactory.json";
 import NFT_ABI from "../abi/BluemaroonNFT.json";
 import { CHAINS } from "../lib/addresses";
 import { api } from "../lib/api";
-import {
-  extractVaultCreatedAddress,
-  fractionalizeStageLabels,
-  getExplorerAddressUrl,
-  getExplorerTxUrl,
-  type FractionalizeStage,
-} from "../lib/fractionalTransaction";
-import { useChain } from "../context/ChainContext";
+import { withChainSubmissionAvailable } from "../lib/chainControls";
+import { fractionalizeStageLabels, type FractionalizeStage } from "../lib/fractionalTransaction";
+import { assertActionScope, confirmSavedAction, isConfirmedRevert, reserveChainAction, saveChainAction, unknownTransactionHash, updateRecoveryHash, validVaultInput, VerifiedRevertError, withRecoveryLock, type VaultAction, type VaultInput } from "../lib/chainRecovery";
+import { createServerReservation, grantDeployment, saveServerHash, syncServerRecovery } from "../lib/serverRecovery";
 import { useCreatorReadiness } from "./useCreatorReadiness";
-
-type FractionalizeInput = {
-  nft: `0x${string}`;
-  tokenId: number;
-  shares: number;
-  name?: string;
-  symbol?: string;
-  roundPrice?: number;
-};
+import { useChainRecovery, useChainScopeGuard } from "./useChainRecovery";
 
 export function useFractionalize() {
   const { address: wallet } = useAccount();
-  const wagmiChainId = useChainId();
-  const ctxChainId = useChain();
-  const walletChainId = wagmiChainId ?? ctxChainId ?? 11155111;
-  const { switchChainAsync } = useSwitchChain();
-  const { writeContractAsync } = useWriteContract();
+  const chainId = useChainId();
   const publicClient = usePublicClient();
+  const { writeContractAsync } = useWriteContract();
   const creatorReadiness = useCreatorReadiness();
-  const walletControl = creatorReadiness.walletState;
+  const recovery = useChainRecovery("vault", chainId, wallet);
+  const guardScope = useChainScopeGuard(recovery.key);
   const [stage, setStage] = useState<FractionalizeStage>("idle");
+  const cfg = CHAINS[chainId as keyof typeof CHAINS];
+  const errorMsg = recovery.error ?? (!creatorReadiness.canUseCreatorActions ? creatorReadiness.message : !cfg?.factory || !publicClient ? "Vault creation is unavailable on this chain." : null);
+  const isReady = errorMsg === null;
+
+  async function record(action: VaultAction, status: "submitted" | "mined" | "failed") {
+    try {
+      await api.post("/transactions/", { hash: action.txHash, wallet_address: action.wallet, chain_id: action.chainId,
+        method: action.step === "approval" ? "approve_nft" : "create_fractional_vault", status,
+        payload_json: { nft_contract: action.input.nft, token_id: action.input.tokenId, shares: action.input.shares, vault: action.predictedVault } });
+    } catch { toast.warning("Transaction history could not be updated. The saved action can still be resumed."); }
+  }
 
   const mutation = useMutation({
-    mutationFn: async (p: FractionalizeInput) => {
-      if (!creatorReadiness.canUseCreatorActions) {
-        throw new Error(creatorReadiness.message);
-      }
-      if (!wallet) throw new Error("Wallet address not available");
-      if (!publicClient) throw new Error("Public client not available");
-
-      const chainId = walletChainId ?? 11155111;
-      const cfg = CHAINS[chainId as keyof typeof CHAINS];
-      if (!cfg?.factory) {
-        throw new Error(`Unsupported chain: ${chainId} and CFG: ${cfg}`);
-      }
-
-      if (chainId !== walletChainId && switchChainAsync) {
-        await switchChainAsync({ chainId });
-      }
-
-      setStage("checking_vault");
-      const predictedVault = (await publicClient.readContract({
-        abi: VAULT_FACTORY_ABI,
-        address: cfg.factory,
-        functionName: "predictVault",
-        args: [p.nft, BigInt(p.tokenId), wallet],
-      })) as `0x${string}`;
-
-      const bytecode = await publicClient.getBytecode({ address: predictedVault });
-      if (bytecode && bytecode !== "0x") {
-        setStage("failed");
-        throw new Error("Vault already exists for this NFT");
-      }
-
-      const approvalPayload = {
-        nft_contract: p.nft,
-        token_id: p.tokenId,
-        approved_spender: predictedVault,
-      } as const;
-
-      setStage("approving_nft");
-      const approveHash = await writeContractAsync({
-        abi: NFT_ABI,
-        address: p.nft,
-        functionName: "approve",
-        args: [predictedVault, BigInt(p.tokenId)],
-      });
-
-      setStage("approval_submitted");
-      await recordAppTransaction({
-        hash: approveHash,
-        wallet_address: wallet,
-        chain_id: chainId,
-        method: "approve_nft",
-        status: "submitted",
-        payload_json: approvalPayload,
-      });
-
-      try {
-        const approvalReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        if (approvalReceipt.status !== "success") {
-          await recordAppTransaction({
-            hash: approveHash,
-            wallet_address: wallet,
-            chain_id: chainId,
-            method: "approve_nft",
-            status: "failed",
-            payload_json: {
-              ...approvalPayload,
-              receipt_status: approvalReceipt.status,
-            },
+    mutationFn: async (input: VaultInput | null) => {
+      if (!isReady || !recovery.key || !wallet || !publicClient) throw new Error(errorMsg ?? "Connect the linked wallet first.");
+      const key = recovery.key;
+      return withRecoveryLock(key, async () => {
+        guardScope();
+        const saved = await syncServerRecovery(key, chainId, wallet, "vault");
+        guardScope();
+        let action: VaultAction;
+        if (saved) {
+          if (saved.kind !== "vault") throw new Error("Invalid vault recovery record.");
+          assertActionScope(saved, chainId, wallet);
+          action = saved;
+        } else {
+          if (!input) throw new Error("No pending vault is saved.");
+          if (!validVaultInput(input)) throw new Error("Use a valid NFT, token ID, share count and price.");
+          setStage("checking_vault");
+          const predictedVault = await publicClient.readContract({ abi: VAULT_FACTORY_ABI, address: cfg.factory!, functionName: "predictVault", args: [input.nft, BigInt(input.tokenId), wallet] }) as `0x${string}`;
+          const bytecode = await publicClient.getBytecode({ address: predictedVault });
+          if (bytecode && bytecode !== "0x") throw new Error("Vault already exists for this NFT.");
+          const reserved = await createServerReservation({ kind: "vault", step: "approval", txHash: unknownTransactionHash, wallet, chainId, input, predictedVault, awaitingHash: true }) as VaultAction;
+          reserveChainAction(key, reserved);
+          action = await withChainSubmissionAvailable(guardScope, async () => {
+            setStage("approving_nft");
+            const txHash = await writeContractAsync({ abi: NFT_ABI, address: input.nft, account: wallet, functionName: "approve", args: [predictedVault, BigInt(input.tokenId)], chainId, nonce: reserved.nonce });
+            return { ...reserved, txHash, awaitingHash: false };
           });
-          setStage("failed");
-          throw new Error("NFT approval reverted");
+          saveChainAction(key, action);
+          await saveServerHash(action);
+          guardScope();
+          await record(action, "submitted");
         }
-
-        setStage("approval_confirmed");
-        await recordAppTransaction({
-          hash: approveHash,
-          wallet_address: wallet,
-          chain_id: chainId,
-          method: "approve_nft",
-          status: "mined",
-          payload_json: approvalPayload,
-        });
-      } catch (err) {
-        if (!(err instanceof Error && err.message === "NFT approval reverted")) {
-          await recordAppTransaction({
-            hash: approveHash,
-            wallet_address: wallet,
-            chain_id: chainId,
-            method: "approve_nft",
-            status: "failed",
-            payload_json: approvalPayload,
+        if (action.step === "approval") {
+          if (action.awaitingHash) throw new Error("Recover the approval hash from your wallet before continuing. Do not submit again.");
+          if (!action.reservationId) throw new Error("This legacy approval requires reconciliation before another wallet request.");
+          setStage("approval_submitted");
+          const proof = await api.post(`/chain-reservations/${action.reservationId}/reconcile`);
+          guardScope();
+          if (proof.data?.status === "pending") { setStage("awaiting_finality"); return { pending: true }; }
+          if (proof.data?.status === "reverted") {
+            saveChainAction(key, null);
+            await record(action, "failed");
+            throw new VerifiedRevertError("NFT approval was verified as reverted.");
+          }
+          if (proof.data?.status !== "approval_confirmed") throw new Error("Approval could not be verified. Keep the saved transaction.");
+          await record(action, "mined");
+          setStage("creating_draft");
+          await api.post("/fractional/", { nft_contract: action.input.nft, token_id: action.input.tokenId, shares: action.input.shares,
+            chain_id: action.chainId, round_price: action.input.roundPrice ?? null, creator_wallet_address: action.wallet, predicted_vault: action.predictedVault, reservation_id: action.reservationId });
+          const approval = action;
+          const reserved = await grantDeployment(approval);
+          reserveChainAction(key, reserved);
+          action = await withChainSubmissionAvailable(guardScope, async () => {
+            setStage("opening_wallet");
+            const txHash = await writeContractAsync({ abi: VAULT_FACTORY_ABI, address: reserved.factory!, account: reserved.wallet, functionName: "createVault", chainId: reserved.chainId, nonce: reserved.nonce,
+              args: [reserved.input.nft, BigInt(reserved.input.tokenId), BigInt(reserved.input.shares), reserved.input.name ?? "BMN", reserved.input.symbol ?? "BMNS"] });
+            return { ...reserved, txHash, awaitingHash: false };
           });
+          saveChainAction(key, action);
+          await saveServerHash(action);
+          guardScope();
+          await record(action, "submitted");
         }
-
-        setStage("failed");
-        throw err;
-      }
-
-      toast.info("NFT approved - creating draft...");
-
-      setStage("creating_draft");
-      await api.post("/fractional/", {
-        nft_contract: p.nft,
-        token_id: p.tokenId,
-        shares: p.shares,
-        chain_id: chainId,
-        round_price: p.roundPrice ?? null,
-        creator_wallet_address: wallet,
-        predicted_vault: predictedVault,
+        setStage("finalizing_listing");
+        guardScope();
+        try {
+          if (await confirmSavedAction(action) === "pending") {
+            setStage("awaiting_finality");
+            return { pending: true };
+          }
+        } catch (error) {
+          if (isConfirmedRevert(error)) { saveChainAction(key, null); await record(action, "failed"); }
+          throw error;
+        }
+        saveChainAction(key, null);
+        await record(action, "mined");
+        setStage("active");
+        toast.success("Vault creation finalized");
+        return { pending: false };
       });
-
-      setStage("opening_wallet");
-      const vaultHash = await writeContractAsync({
-        abi: VAULT_FACTORY_ABI,
-        address: cfg.factory,
-        functionName: "createVault",
-        args: [
-          p.nft,
-          BigInt(p.tokenId),
-          BigInt(p.shares),
-          p.name ?? "BMN",
-          p.symbol ?? "BMNS",
-        ],
-      });
-
-      setStage("vault_submitted");
-      const vaultPayload = {
-        nft_contract: p.nft,
-        token_id: p.tokenId,
-        shares: p.shares,
-        round_price: p.roundPrice ?? null,
-        vault: predictedVault,
-      } as const;
-
-      await recordAppTransaction({
-        hash: vaultHash,
-        wallet_address: wallet,
-        chain_id: chainId,
-        method: "create_fractional_vault",
-        status: "submitted",
-        payload_json: vaultPayload,
-      });
-
-      setStage("confirming_vault");
-      let receipt: TransactionReceipt;
-      try {
-        receipt = await publicClient.waitForTransactionReceipt({ hash: vaultHash });
-      } catch (err) {
-        await recordAppTransaction({
-          hash: vaultHash,
-          wallet_address: wallet,
-          chain_id: chainId,
-          method: "create_fractional_vault",
-          status: "failed",
-          payload_json: vaultPayload,
-        });
-        setStage("failed");
-        throw err;
-      }
-
-      if (receipt.status !== "success") {
-        await recordAppTransaction({
-          hash: vaultHash,
-          wallet_address: wallet,
-          chain_id: chainId,
-          method: "create_fractional_vault",
-          status: "failed",
-          payload_json: {
-            ...vaultPayload,
-            receipt_status: receipt.status,
-          },
-        });
-        setStage("failed");
-        throw new Error("Vault creation reverted");
-      }
-
-      const emittedVault = extractVaultCreatedAddress(receipt, cfg.factory, predictedVault);
-
-      setStage("finalizing_listing");
-      await api.patch(`/fractional/${emittedVault}`, {
-        vault: emittedVault,
-        tx_hash: vaultHash,
-      });
-      await recordAppTransaction({
-        hash: vaultHash,
-        wallet_address: wallet,
-        chain_id: chainId,
-        method: "create_fractional_vault",
-        status: "mined",
-        payload_json: {
-          ...vaultPayload,
-          vault: emittedVault,
-        },
-      });
-
-      setStage("active");
-      toast.success("Vault created", {
-        description: (
-          <>
-            <a
-              href={getExplorerTxUrl(chainId, vaultHash)}
-              target="_blank"
-              rel="noreferrer"
-              className="underline mr-2"
-            >
-              Tx
-            </a>
-            <a
-              href={getExplorerAddressUrl(chainId, emittedVault)}
-              target="_blank"
-              rel="noreferrer"
-              className="underline"
-            >
-              Vault
-            </a>
-          </>
-        ),
-      });
-
-      return emittedVault;
     },
-    onError(err) {
-      console.error(err);
-      setStage("failed");
-      toast.error("Fractionalization failed", {
-        description: err instanceof Error ? err.message : "Unknown error",
-      });
+    onError(error) {
+      setStage(recovery.action ? "awaiting_finality" : "failed");
+      toast.error("Vault confirmation needs attention", { description: error instanceof Error ? error.message : "Keep the saved transaction and check again." });
     },
   });
-
-  const mutationError = mutation.error instanceof Error ? mutation.error.message : null;
-  const readinessError = creatorReadiness.canUseCreatorActions ? null : creatorReadiness.message;
-  const errorMsg = mutationError ?? readinessError;
-  const stageLabel = fractionalizeStageLabels[stage];
-
-  return {
-    ...mutation,
-    stage,
-    stageLabel,
-    errorMsg,
-    isReady: creatorReadiness.canUseCreatorActions,
-    walletControl,
-    creatorReadiness,
-  };
-}
-
-async function recordAppTransaction(payload: {
-  hash: `0x${string}`;
-  wallet_address?: `0x${string}`;
-  chain_id: number;
-  method: string;
-  status: "submitted" | "mined" | "failed";
-  payload_json: Record<string, unknown>;
-}) {
-  try {
-    await api.post("/transactions/", payload);
-  } catch (err) {
-    console.warn("App transaction bookkeeping failed", err);
-    toast.warning("Transaction succeeded, but app history was not updated.");
-  }
+  return { ...mutation, stage, stageLabel: fractionalizeStageLabels[stage], errorMsg, isReady,
+    walletControl: creatorReadiness.walletState, creatorReadiness, pendingAction: recovery.action,
+    updateSavedHash: async (hash: string) => { guardScope(); if (recovery.key) await updateRecoveryHash(recovery.key, hash); },
+    resumePending: () => mutation.mutateAsync(null) };
 }

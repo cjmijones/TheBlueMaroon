@@ -1,214 +1,97 @@
-// src/hooks/useMintNft.ts
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import {
-  useAccount,
-  useChainId,
-  usePublicClient,
-  useSwitchChain,
-  useWriteContract,
-} from "wagmi";
+import { useAccount, useChainId, useWriteContract } from "wagmi";
 import { toast } from "sonner";
-
 import NFT_ABI from "../abi/BluemaroonNFT.json";
 import { CHAINS } from "../lib/addresses";
 import { api } from "../lib/api";
-import {
-  extractMintedTokenId,
-  getExplorerTxUrl,
-  mintStageLabels,
-  type MintStage,
-} from "../lib/mintTransaction";
+import { withChainSubmissionAvailable } from "../lib/chainControls";
+import { mintStageLabels, getExplorerTxUrl, type MintStage } from "../lib/mintTransaction";
+import { assertActionScope, confirmSavedAction, isConfirmedRevert, reserveChainAction, saveChainAction, unknownTransactionHash, updateRecoveryHash, withRecoveryLock, type MintAction } from "../lib/chainRecovery";
+import { createServerReservation, saveServerHash, syncServerRecovery } from "../lib/serverRecovery";
 import { normalizeMintError } from "../components/NFTS/mintValidation";
-import { useChain } from "../context/ChainContext";
 import { useCreatorReadiness } from "./useCreatorReadiness";
+import { useChainRecovery, useChainScopeGuard } from "./useChainRecovery";
 
-interface MintResp {
-  asset_id: number;
-  token_uri: string;
-  image_url: string;
-}
+type MintResponse = { asset_id: number; token_uri: string; image_url: string };
 
 export function useMintNft() {
-  /* Wallet & network ---------------------------------------------- */
   const { address } = useAccount();
   const chainId = useChainId();
-  const { switchChainAsync } = useSwitchChain();
-  const publicClient = usePublicClient();
-  const ctxChainId = useChain(); // default from <ChainContext>
-  const targetChainId = chainId ?? ctxChainId ?? 1;
+  const { writeContractAsync } = useWriteContract();
   const creatorReadiness = useCreatorReadiness();
-  const walletControl = creatorReadiness.walletState;
+  const recovery = useChainRecovery("mint", chainId, address);
+  const guardScope = useChainScopeGuard(recovery.key);
   const [stage, setStage] = useState<MintStage>("idle");
+  const cfg = CHAINS[chainId as keyof typeof CHAINS];
+  const errorMsg = recovery.error ?? (!creatorReadiness.canUseCreatorActions ? creatorReadiness.message : !cfg?.nft ? "NFT contract is unavailable on this chain." : null);
+  const isReady = errorMsg === null;
 
-  /* Chain config lookup ------------------------------------------- */
-  const chainCfg = CHAINS[targetChainId as keyof typeof CHAINS];
-  const nftAddress = chainCfg?.nft;
-
-  /* Compose readiness / error state ------------------------------- */
-  let errorMsg: string | null = null;
-  if (!creatorReadiness.canUseCreatorActions) {
-    errorMsg = creatorReadiness.message;
-  } else if (!chainCfg) {
-    errorMsg = `Unsupported chain (${targetChainId}). Switch to Sepolia or Mainnet.`;
-  } else if (!nftAddress) {
-    errorMsg = `NFT contract address missing for chain ${targetChainId}.`;
-  } else if (!publicClient) {
-    errorMsg = "Public client not available.";
+  async function record(action: MintAction, status: "submitted" | "mined" | "failed") {
+    try {
+      await api.post("/transactions/", { hash: action.txHash, wallet_address: action.wallet, chain_id: action.chainId,
+        method: "mint_nft", status, payload_json: { asset_id: action.assetId, nft_contract: action.nft } });
+    } catch { toast.warning("Transaction history could not be updated. The saved mint can still be checked."); }
   }
 
-  const isReady = errorMsg === null;
-  const { writeContractAsync } = useWriteContract();
-  const stageLabel = mintStageLabels[stage];
-
-  /* Mutation ------------------------------------------------------- */
   const mutation = useMutation({
-    mutationFn: async (form: FormData) => {
-      if (!isReady) throw new Error(errorMsg!);
-      if (!publicClient) throw new Error("Public client not available.");
-
-      const recordTransaction = async (
-        txHash: `0x${string}`,
-        status: "submitted" | "mined" | "failed",
-        payloadJson: Record<string, unknown>,
-      ) => {
-        try {
-          await api.post("/transactions/", {
-            hash: txHash,
-            wallet_address: address,
-            chain_id: targetChainId,
-            method: "mint_nft",
-            status,
-            payload_json: payloadJson,
+    mutationFn: async (form: FormData | null) => {
+      if (!isReady || !recovery.key || !address) throw new Error(errorMsg ?? "Connect the linked wallet first.");
+      const key = recovery.key;
+      return withRecoveryLock(key, async () => {
+        guardScope();
+        const saved = await syncServerRecovery(key, chainId, address, "mint");
+        guardScope();
+        let action: MintAction;
+        if (saved) {
+          if (saved.kind !== "mint") throw new Error("Invalid mint recovery record.");
+          assertActionScope(saved, chainId, address);
+          action = saved;
+        } else {
+          if (!form) throw new Error("No pending mint is saved.");
+          setStage("uploading_metadata");
+          form.set("chain_id", String(chainId));
+          form.set("nft_contract", cfg.nft!);
+          form.set("owner_wallet_address", address);
+          const { data } = await api.post<MintResponse>("/nfts/metadata", form, { headers: { "Content-Type": "multipart/form-data", "X-Chain-Recovery": "1" } });
+          const reserved = await createServerReservation({ kind: "mint", assetId: data.asset_id, nft: cfg.nft!, txHash: unknownTransactionHash, wallet: address, chainId, awaitingHash: true }) as MintAction;
+          reserveChainAction(key, reserved);
+          action = await withChainSubmissionAvailable(guardScope, async () => {
+            setStage("opening_wallet");
+            const txHash = await writeContractAsync({ abi: NFT_ABI, address: reserved.nft, account: address, functionName: "mint", args: [reserved.tokenUri!], chainId, nonce: reserved.nonce });
+            return { ...reserved, txHash, awaitingHash: false };
           });
-        } catch (recordErr) {
-          console.warn(`Mint ${status} bookkeeping failed`, recordErr);
-          const warningMessage =
-            status === "submitted"
-              ? "Mint was submitted, but app history was not updated."
-              : status === "mined"
-                ? "Mint succeeded, but app history was not updated."
-                : "Mint failed, but app history was not updated.";
-          toast.warning(warningMessage);
+          saveChainAction(key, action);
+          await saveServerHash(action);
+          guardScope();
+          await record(action, "submitted");
         }
-      };
-
-      const patchMintAsset = async (
-        assetId: number,
-        txHash: `0x${string}`,
-        status: "minted" | "mint_failed",
-        tokenId: string | null,
-      ) => {
-        try {
-          await api.patch(`/nfts/assets/${assetId}/minted`, {
-            tx_hash: txHash,
-            status,
-            token_id: tokenId,
-            owner_wallet_address: address ?? null,
-            chain_id: targetChainId,
-            nft_contract: nftAddress,
-          });
-        } catch (patchErr) {
-          console.warn("Mint asset bookkeeping failed", patchErr);
-          toast.warning("Mint status was not saved to the asset record.");
-        }
-      };
-
-      /* Ensure wallet on correct network */
-      if (chainId && chainId !== targetChainId && switchChainAsync) {
-        await switchChainAsync({ chainId: targetChainId });
-      }
-
-      /* 1. Upload metadata */
-      setStage("uploading_metadata");
-      form.set("chain_id", String(targetChainId));
-      form.set("nft_contract", nftAddress!);
-      if (address) form.set("owner_wallet_address", address);
-      const { data } = await api.post<MintResp>("/nfts/metadata", form, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      const uploadedAsset = data;
-
-      /* 2. Mint */
-      setStage("opening_wallet");
-      const txHash = await writeContractAsync({
-        abi: NFT_ABI,
-        address: nftAddress!, // safe because isReady === true
-        functionName: "mint",
-        args: [data.token_uri],
-        chainId: targetChainId,
-      });
-
-      setStage("submitted");
-      await recordTransaction(txHash, "submitted", {
-        asset_id: data.asset_id,
-        nft_contract: nftAddress,
-        token_uri: data.token_uri,
-        image_url: data.image_url,
-      });
-
-      try {
         setStage("confirming");
-        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
-
-        if (receipt.status !== "success") {
-          setStage("bookkeeping");
-          await recordTransaction(txHash, "failed", {
-            asset_id: data.asset_id,
-            nft_contract: nftAddress,
-            token_uri: data.token_uri,
-            image_url: data.image_url,
-            receipt_status: receipt.status,
-          });
-          await patchMintAsset(uploadedAsset.asset_id, txHash, "mint_failed", null);
-          setStage("failed");
-          throw new Error("Mint transaction reverted");
+        guardScope();
+        try {
+          if (await confirmSavedAction(action) === "pending") {
+            setStage("awaiting_finality");
+            return { pending: true };
+          }
+        } catch (error) {
+          if (isConfirmedRevert(error)) { saveChainAction(key, null); await record(action, "failed"); }
+          throw error;
         }
-
-        const tokenId = extractMintedTokenId(receipt, nftAddress!, address);
-        setStage("bookkeeping");
-        await recordTransaction(txHash, "mined", {
-          asset_id: data.asset_id,
-          nft_contract: nftAddress,
-          token_uri: data.token_uri,
-          image_url: data.image_url,
-          token_id: tokenId?.toString() ?? null,
-        });
-        await patchMintAsset(uploadedAsset.asset_id, txHash, "minted", tokenId?.toString() ?? null);
+        saveChainAction(key, null);
+        await record(action, "mined");
         setStage("mined");
-      } catch (recordErr) {
-        setStage("failed");
-        throw recordErr;
-      }
-
-      /* 3. UX toast */
-      const explorer = getExplorerTxUrl(targetChainId, txHash);
-      toast.success("NFT minted!", {
-        description: (
-          <a className="underline" href={explorer} target="_blank" rel="noreferrer">
-            View transaction
-          </a>
-        ),
+        toast.success("NFT mint finalized", { description: <a href={getExplorerTxUrl(action.chainId, action.txHash)} target="_blank" rel="noreferrer">View transaction</a> });
+        return { pending: false };
       });
-
-      return { txHash, ...data };
     },
-
-    onError(err) {
-      console.error(err);
-      setStage("failed");
-      toast.error("Mint failed", { description: normalizeMintError(err) });
+    onError(error) {
+      setStage(recovery.action ? "awaiting_finality" : "failed");
+      toast.error("Mint confirmation needs attention", { description: normalizeMintError(error) });
     },
   });
 
-  /* Expose mutation + readiness flags */
-  return {
-    ...mutation,
-    isReady,
-    errorMsg,
-    stage,
-    stageLabel,
-    walletControl,
-    creatorReadiness,
-  };
+  return { ...mutation, isReady, errorMsg, stage, stageLabel: mintStageLabels[stage],
+    walletControl: creatorReadiness.walletState, creatorReadiness, pendingAction: recovery.action,
+    updateSavedHash: async (hash: string) => { guardScope(); if (recovery.key) await updateRecoveryHash(recovery.key, hash); },
+    resumePending: () => mutation.mutateAsync(null) };
 }

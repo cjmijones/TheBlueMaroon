@@ -25,12 +25,19 @@ TABLES = [
     "wallets",
     "app_assets",
     "fractional_listings",
+    "chain_reservations",
     "transactions",
     "user_verification",
     "listings",
     "orders",
     "roles",
     "user_roles",
+    "addresses",
+    "audit_events",
+    "nfts",
+    "notifications",
+    "social_links",
+    "user_nfts",
 ]
 
 CRITICAL_COLUMNS = {
@@ -47,6 +54,155 @@ CRITICAL_COLUMNS = {
 }
 
 QUALITY_CHECKS = [
+    {
+        "name": "chain_reservations_unresolved",
+        "sql": "select count(*) from chain_reservations where state = 'unresolved'",
+        "requires": {"chain_reservations": ["state"]},
+    },
+    {
+        "name": "chain_reservations_missing_hash",
+        "sql": "select count(*) from chain_reservations where state = 'unresolved' and tx_hash is null",
+        "requires": {"chain_reservations": ["state", "tx_hash"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "minted_assets_total",
+        "sql": "select count(*) from app_assets where status = 'minted'",
+        "requires": {"app_assets": ["status"]},
+    },
+    {
+        "name": "minted_assets_missing_evidence",
+        "sql": """
+            select count(*) from app_assets
+            where status = 'minted' and (
+                coalesce(trim(mint_tx_hash), '') = '' or chain_id is null
+                or coalesce(trim(nft_contract), '') = ''
+                or coalesce(trim(owner_wallet_address), '') = ''
+                or coalesce(trim(metadata_uri), '') = ''
+                or coalesce(trim(token_id), '') = ''
+            )
+        """,
+        "requires": {"app_assets": ["status", "mint_tx_hash", "chain_id", "nft_contract", "owner_wallet_address", "metadata_uri", "token_id"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "mint_submitted_with_hash",
+        "sql": "select count(*) from app_assets where status = 'mint_submitted' and coalesce(trim(mint_tx_hash), '') <> ''",
+        "requires": {"app_assets": ["status", "mint_tx_hash"]},
+    },
+    {
+        "name": "mint_submitted_without_hash",
+        "sql": "select count(*) from app_assets where status = 'mint_submitted' and coalesce(trim(mint_tx_hash), '') = ''",
+        "requires": {"app_assets": ["status", "mint_tx_hash"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "mint_submitted_missing_context",
+        "sql": """
+            select count(*) from app_assets
+            where status = 'mint_submitted' and (
+                chain_id is null or coalesce(trim(nft_contract), '') = ''
+                or coalesce(trim(owner_wallet_address), '') = ''
+                or coalesce(trim(metadata_uri), '') = ''
+            )
+        """,
+        "requires": {"app_assets": ["status", "chain_id", "nft_contract", "owner_wallet_address", "metadata_uri"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "fractional_active_total",
+        "sql": "select count(*) from fractional_listings where status = 'active'",
+        "requires": {"fractional_listings": ["status"]},
+    },
+    {
+        "name": "fractional_active_missing_evidence",
+        "sql": """
+            select count(*) from fractional_listings
+            where status = 'active' and (
+                coalesce(trim(tx_hash), '') = '' or coalesce(trim(vault), '') = ''
+                or chain_id is null or coalesce(trim(nft_contract), '') = ''
+                or token_id is null or shares is null
+            )
+        """,
+        "requires": {"fractional_listings": ["status", "tx_hash", "vault", "chain_id", "nft_contract", "token_id", "shares"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "fractional_drafts_with_hash",
+        "sql": "select count(*) from fractional_listings where status = 'draft' and coalesce(trim(tx_hash), '') <> ''",
+        "requires": {"fractional_listings": ["status", "tx_hash"]},
+    },
+    {
+        "name": "fractional_drafts_without_hash",
+        "sql": "select count(*) from fractional_listings where status = 'draft' and coalesce(trim(tx_hash), '') = ''",
+        "requires": {"fractional_listings": ["status", "tx_hash"]},
+    },
+    {
+        "name": "fractional_expired_drafts_with_hash",
+        "sql": """
+            select count(*) from fractional_listings
+            where status = 'draft' and vault is null and expires_at < current_timestamp
+              and coalesce(trim(tx_hash), '') <> ''
+        """,
+        "requires": {"fractional_listings": ["status", "vault", "tx_hash", "expires_at"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "fractional_expired_drafts_missing_vault_marker",
+        "sql": """
+            select count(*) from fractional_listings
+            where status = 'draft' and vault is null and expires_at < current_timestamp
+              and coalesce(trim(vault_salt), '') = ''
+        """,
+        "requires": {"fractional_listings": ["status", "vault", "expires_at", "vault_salt"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "fractional_expired_drafts_without_linked_creator_wallet",
+        "sql": """
+            select count(*) from fractional_listings f
+            where f.status = 'draft' and f.vault is null and f.expires_at < current_timestamp
+              and not exists (select 1 from wallets w where w.user_id = f.creator_id)
+        """,
+        "requires": {"fractional_listings": ["status", "vault", "expires_at", "creator_id"], "wallets": ["user_id"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "fractional_drafts_with_hash_missing_vault_marker",
+        "sql": """
+            select count(*) from fractional_listings
+            where status = 'draft' and coalesce(trim(tx_hash), '') <> ''
+              and coalesce(trim(vault_salt), '') = ''
+        """,
+        "requires": {"fractional_listings": ["status", "tx_hash", "vault_salt"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "legacy_auth0_subjects",
+        "sql": "select count(*) from users where id like 'auth0|%'",
+        "requires": {"users": ["id"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "legacy_auth0_users_with_wallets",
+        "sql": """
+            select count(*) from users u
+            where u.id like 'auth0|%'
+              and exists (select 1 from wallets w where w.user_id = u.id)
+        """,
+        "requires": {"users": ["id"], "wallets": ["user_id"]},
+        "warn_if_positive": True,
+    },
+    {
+        "name": "legacy_auth0_users_with_fractional_listings",
+        "sql": """
+            select count(*) from users u
+            where u.id like 'auth0|%'
+              and exists (select 1 from fractional_listings f where f.creator_id = u.id)
+        """,
+        "requires": {"users": ["id"], "fractional_listings": ["creator_id"]},
+        "warn_if_positive": True,
+    },
     {
         "name": "users_without_email",
         "sql": "select count(*) from users where email is null or trim(email) = ''",
@@ -115,9 +271,9 @@ QUALITY_CHECKS = [
         "sql": """
             select count(*)
             from fractional_listings
-            where vault is null and expires_at < now()
+            where status = 'draft' and vault is null and expires_at < now()
         """,
-        "requires": {"fractional_listings": ["vault", "expires_at"]},
+        "requires": {"fractional_listings": ["status", "vault", "expires_at"]},
         "warn_if_positive": True,
     },
     {
@@ -251,6 +407,7 @@ async def safe_scalar(conn, sql: str, params: dict[str, Any] | None = None) -> t
         return await scalar(conn, sql, params), None
     except SQLAlchemyError as exc:
         await conn.rollback()
+        await conn.execute(text("set transaction read only"))
         return None, exc.__class__.__name__
 
 
@@ -315,10 +472,7 @@ async def run_audit(db_url: str, env_type: str, backend_dir: Path) -> dict[str, 
     }
 
     async with engine.connect() as conn:
-        try:
-            await conn.execute(text("set transaction read only"))
-        except SQLAlchemyError:
-            await conn.rollback()
+        await conn.execute(text("set transaction read only"))
 
         db_current, current_error = await safe_scalar(
             conn,

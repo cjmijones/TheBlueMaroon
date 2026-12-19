@@ -1,9 +1,24 @@
+x-app-build: &app-build
+  context: ../../
+  dockerfile: Dockerfile
+  args:
+    VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+    VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-}
+    VITE_API_DEV_URL: ${VITE_API_DEV_URL:-}
+    VITE_FACTORY_MAINNET: ${VITE_FACTORY_MAINNET:-}
+    VITE_FACTORY_SEPOLIA: ${VITE_FACTORY_SEPOLIA:-}
+    VITE_NFT_MAINNET: ${VITE_NFT_MAINNET:-}
+    VITE_NFT_SEPOLIA: ${VITE_NFT_SEPOLIA:-}
+    VITE_VAULT_IMPL_MAINNET: ${VITE_VAULT_IMPL_MAINNET:-}
+    VITE_VAULT_IMPL_SEPOLIA: ${VITE_VAULT_IMPL_SEPOLIA:-}
+    VITE_ALCHEMY_MAINNET: ${VITE_ALCHEMY_MAINNET:-}
+    VITE_ALCHEMY_SEPOLIA: ${VITE_ALCHEMY_SEPOLIA:-}
+    VITE_WC_PROJECT_ID: ${VITE_WC_PROJECT_ID:-}
+
 services:
   app:
     image: blue-maroon-app:local
-    build:
-      context: ../../
-      dockerfile: Dockerfile
+    build: *app-build
     env_file:
       - ../.env
     environment:
@@ -31,7 +46,10 @@ services:
       context: ../../
       dockerfile: admin/Dockerfile
     env_file:
-      - ../.env
+      - path: ../.env
+        required: true
+      - path: ../../admin/.env.local
+        required: false
     environment:
       VITE_API_PROXY_TARGET: http://app:8000
     ports:
@@ -42,9 +60,7 @@ services:
 
   migrate:
     image: blue-maroon-app:local
-    build:
-      context: ../../
-      dockerfile: Dockerfile
+    build: *app-build
     env_file:
       - ../.env
     command: ["sh", "-c", "MIGRATION_DATABASE_URL=postgresql://$${POSTGRES_USER:-postgres}:$${POSTGRES_PASSWORD:-postgres}@postgres:5432/$${POSTGRES_DB:-bluemaroon} alembic upgrade head"]

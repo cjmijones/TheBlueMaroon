@@ -19,8 +19,17 @@ cache
 coverage
 
 .env
+.env.local
+.env.*.local
+**/.env.local
+**/.env.*.local
 backend/.env
+backend/ops/.env
 admin/.env
+frontend/.env
 
 *.log
 backend/*.log
+.agent
+.agents
+.codex
