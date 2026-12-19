@@ -1,18 +1,25 @@
 import json
 import shutil
 import uuid
+import asyncio
+import httpx
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.creator_actions import require_creator_action_ready, require_creator_kyc_ready
 from app.auth.deps import get_current_user, get_db
 from app.core.config import get_settings
+from app.core.chain_controls import reject_legacy_confirmation, require_chain_confirmations_available, require_chain_submissions_available, server_recovery_enabled
+from app.core.addresses import CHAINS
 from app.models import AppAsset, Wallet
+from app.services.mint_receipt import matches_mint, matches_mint_call, minted_token_id
+from app.services.chain_finality import ChainPending, require_finalized_receipt
 
 settings = get_settings()
 router = APIRouter(prefix="/nfts", tags=["nfts"])
@@ -52,7 +59,7 @@ class MetadataIn(BaseModel):
 
 class MintedAssetIn(BaseModel):
     tx_hash: str = Field(..., pattern=r"^0x[a-fA-F0-9]{64}$")
-    token_id: str | None = None
+    token_id: str | None = Field(None, pattern=r"^(0|[1-9][0-9]{0,77})$")
     nft_contract: str | None = Field(None, pattern=r"^0x[a-fA-F0-9]{40}$")
     owner_wallet_address: str | None = Field(None, pattern=r"^0x[a-fA-F0-9]{40}$")
     chain_id: int | None = None
@@ -98,6 +105,49 @@ async def validate_nft_image_upload(image: UploadFile) -> None:
     await image.seek(0)
 
 
+async def verify_mint_transaction(asset, payload):
+    if not asset.chain_id or not asset.nft_contract or not asset.owner_wallet_address or not asset.metadata_uri:
+        raise HTTPException(409, "Asset is missing mint verification details")
+    config = CHAINS().get(asset.chain_id)
+    if not config or not config.get("nft") or not config.get("alchemy"):
+        raise HTTPException(503, "Chain verification is unavailable")
+    if config["nft"].lower() != asset.nft_contract.lower():
+        raise HTTPException(400, "Asset contract does not match the configured NFT contract")
+    try:
+        async with asyncio.timeout(8), httpx.AsyncClient(timeout=3) as client:
+            async def rpc(method, params):
+                response = await client.post(config["alchemy"], json={
+                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                })
+                response.raise_for_status()
+                body = response.json()
+                if not isinstance(body, dict) or "error" in body or "result" not in body:
+                    raise ValueError("Invalid RPC response")
+                return body["result"]
+
+            if int(await rpc("eth_chainId", []), 16) != asset.chain_id:
+                raise ValueError("RPC chain mismatch")
+            transaction = await rpc("eth_getTransactionByHash", [payload.tx_hash])
+            receipt = await rpc("eth_getTransactionReceipt", [payload.tx_hash])
+            await require_finalized_receipt(rpc, receipt, payload.tx_hash)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, TimeoutError):
+        raise HTTPException(503, "Chain verification is unavailable") from None
+
+    if receipt["status"] == "0x0":
+        if not matches_mint_call(transaction, tx_hash=payload.tx_hash, contract=asset.nft_contract, wallet=asset.owner_wallet_address, metadata_uri=asset.metadata_uri):
+            raise HTTPException(400, "Reverted transaction does not match this mint")
+        raise HTTPException(400, {"code": "transaction_reverted", "message": "Mint transaction reverted"})
+    token_id = minted_token_id(receipt, asset.nft_contract, asset.owner_wallet_address)
+    if payload.token_id is not None and token_id != payload.token_id:
+        raise HTTPException(400, "Minted token does not match the submitted token")
+    if not matches_mint(
+        transaction, receipt, tx_hash=payload.tx_hash, contract=asset.nft_contract,
+        wallet=asset.owner_wallet_address, token_id=token_id, metadata_uri=asset.metadata_uri,
+    ):
+        raise HTTPException(400, "Transaction does not match the expected mint")
+    return token_id
+
+
 @router.post("/metadata")
 async def upload_metadata(
     request: Request,
@@ -106,6 +156,9 @@ async def upload_metadata(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
+    require_chain_submissions_available()
+    if server_recovery_enabled() and request.headers.get("X-Chain-Recovery") != "1":
+        raise HTTPException(409, "Reload the application before starting a mint")
     await require_creator_action_ready(db, user.id, payload.owner_wallet_address)
     await validate_nft_image_upload(image)
 
@@ -161,20 +214,55 @@ async def mark_asset_minted(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    app_asset = await db.get(AppAsset, asset_id)
+    app_asset = await db.get(AppAsset, asset_id, with_for_update=True, populate_existing=True)
     if not app_asset or app_asset.creator_id != user.id:
         raise HTTPException(status_code=404, detail="Asset not found")
+    if app_asset.status == "minted":
+        if app_asset.mint_tx_hash and app_asset.mint_tx_hash.lower() == payload.tx_hash.lower() and payload.status == "minted":
+            return {"id": app_asset.id, "status": "minted", "mint_tx_hash": app_asset.mint_tx_hash, "token_id": app_asset.token_id}
+        raise HTTPException(status_code=409, detail="Asset is already minted")
+    reject_legacy_confirmation()
+    if payload.status in ("minted", "mint_failed"):
+        require_chain_confirmations_available()
+    for existing, supplied in (
+        (app_asset.chain_id, payload.chain_id),
+        (app_asset.nft_contract, payload.nft_contract),
+        (app_asset.owner_wallet_address, payload.owner_wallet_address),
+    ):
+        if existing is not None and supplied is not None and str(existing).lower() != str(supplied).lower():
+            raise HTTPException(400, "Mint details do not match the asset")
     if payload.owner_wallet_address:
         await require_creator_action_ready(db, user.id, payload.owner_wallet_address)
     else:
         await require_creator_kyc_ready(db, user.id)
-    if payload.status == "minted" and payload.token_id is None:
-        raise HTTPException(status_code=400, detail="token_id is required when status is minted")
+    next_status = payload.status
+    token_id = None
+    pending = False
+    if payload.status == "minted":
+        await require_creator_action_ready(db, user.id, app_asset.owner_wallet_address)
+        try:
+            token_id = await verify_mint_transaction(app_asset, payload)
+        except ChainPending:
+            pending = True
+            next_status = "mint_submitted"
+            token_id = None
+    elif payload.status == "mint_failed":
+        await require_creator_action_ready(db, user.id, app_asset.owner_wallet_address)
+        try:
+            await verify_mint_transaction(app_asset, payload)
+        except ChainPending:
+            pending = True
+            next_status = "mint_submitted"
+        except HTTPException as exc:
+            if not (exc.status_code == 400 and isinstance(exc.detail, dict) and exc.detail.get("code") == "transaction_reverted"):
+                raise
+        else:
+            raise HTTPException(409, "Mint transaction succeeded on-chain")
 
-    app_asset.status = payload.status
+    app_asset.status = next_status
     app_asset.mint_tx_hash = payload.tx_hash.lower()
-    if payload.token_id is not None:
-        app_asset.token_id = payload.token_id
+    if token_id is not None:
+        app_asset.token_id = token_id
     if payload.nft_contract:
         app_asset.nft_contract = payload.nft_contract.lower()
     if payload.owner_wallet_address:
@@ -185,9 +273,12 @@ async def mark_asset_minted(
     await db.commit()
     await db.refresh(app_asset)
 
-    return {
+    result = {
         "id": app_asset.id,
         "status": app_asset.status,
         "mint_tx_hash": app_asset.mint_tx_hash,
         "token_id": app_asset.token_id,
     }
+    if pending:
+        return JSONResponse({**result, "retry_after": 15}, status_code=202, headers={"Retry-After": "15"})
+    return result

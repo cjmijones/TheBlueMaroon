@@ -5,26 +5,26 @@ import { api } from "../lib/api";
 import { useSupabaseAuth } from "../providers/SupabaseAuthProvider";
 
 export function useUserProfile(): UserProfile | null {
-  const { isAuthenticated } = useSupabaseAuth();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const { user } = useSupabaseAuth();
+  const userId = user?.id;
+  const [result, setResult] = useState<{ userId: string; profile: UserProfile } | null>(null);
 
   useEffect(() => {
-    const fetchProfile = async () => {
-      if (!isAuthenticated) {
-        setProfile(null);
-        return;
-      }
+    if (!userId) return;
+    let cancelled = false;
 
+    const fetchProfile = async () => {
       try {
         const response = await api.get("/me");
-        setProfile(response.data);
+        if (!cancelled) setResult({ userId, profile: response.data });
       } catch (err) {
-        console.error("Error fetching user profile", err);
+        if (!cancelled) console.error("Error fetching user profile", err);
       }
     };
 
-    fetchProfile();
-  }, [isAuthenticated]);
+    void fetchProfile();
+    return () => { cancelled = true; };
+  }, [userId]);
 
-  return profile;
+  return result && result.userId === userId ? result.profile : null;
 }

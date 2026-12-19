@@ -1,4 +1,4 @@
-import { PropsWithChildren, useEffect } from "react";
+import { PropsWithChildren, useEffect, useMemo } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import {
@@ -8,14 +8,15 @@ import {
 } from "../lib/api";
 import { useSupabaseAuth } from "./SupabaseAuthProvider";
 
-const queryClient = new QueryClient();
-
-/**
- * Bridges React-world hooks (Supabase, React Query) with Axios interceptors.
- * Place inside <SupabaseAuthProvider>, above your app router / UI.
- */
 export function ApiProvider({ children }: PropsWithChildren) {
-  const { getAccessToken } = useSupabaseAuth();
+  const { getAccessToken, user } = useSupabaseAuth();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const queryClient = useMemo(() => new QueryClient(), [user?.id]);
+
+  useEffect(() => () => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+  }, [queryClient]);
 
   useEffect(() => {
     const requestInterceptor = attachAuthHeader(() => getAccessToken().catch(() => undefined));
@@ -25,10 +26,10 @@ export function ApiProvider({ children }: PropsWithChildren) {
       api.interceptors.request.eject(requestInterceptor);
       api.interceptors.response.eject(responseInterceptor);
     };
-  }, [getAccessToken]);
+  }, [getAccessToken, queryClient]);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider key={user?.id ?? "signed-out"} client={queryClient}>
       {children}
     </QueryClientProvider>
   );

@@ -9,6 +9,7 @@ export type MintStage =
   | "opening_wallet"
   | "submitted"
   | "confirming"
+  | "awaiting_finality"
   | "bookkeeping"
   | "mined"
   | "failed";
@@ -19,6 +20,7 @@ export const mintStageLabels: Record<MintStage, string> = {
   opening_wallet: "Minting...",
   submitted: "Transaction submitted...",
   confirming: "Waiting for confirmation...",
+  awaiting_finality: "Waiting for chain finality",
   bookkeeping: "Recording mint...",
   mined: "Minted",
   failed: "Mint failed",

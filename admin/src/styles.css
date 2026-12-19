@@ -299,6 +299,19 @@ input:focus {
   position: relative;
 }
 
+.pagination {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  padding: 12px 18px;
+}
+
+.pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 table {
   border-collapse: collapse;
   min-width: 1120px;
@@ -393,7 +406,57 @@ th {
   text-align: center;
 }
 
+.review-controls, .review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+  gap: 28px;
+  padding-top: 20px;
+}
+
+.review-controls label, .review-form label {
+  display: grid;
+  gap: 8px;
+}
+
+.review-controls select, .review-form textarea {
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  max-width: 100%;
+}
+
+.review-form textarea { width: 100%; box-sizing: border-box; }
+.review-form { display: grid; gap: 18px; border: 0; padding: 20px 0; min-width: 0; }
+.review-form legend { font-weight: 700; padding-top: 16px; }
+.review-form label:has(input) { display: flex; align-items: center; }
+.review-form label span { font-size: 13px; color: var(--muted); }
+.application-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.application-list button { width: 100%; text-align: left; display: grid; gap: 5px; }
+.application-list button[aria-pressed="true"] { background: #eef0f7; border-color: var(--blue); }
+.review-detail h3 { margin-top: 0; }
+.review-detail dt { font-weight: 700; margin-top: 16px; }
+.review-detail dd { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-detail p { overflow-wrap: anywhere; }
+.review-error { padding: 12px; background: #ffecec; color: var(--red); border-radius: 8px; }
+.review-notice { padding: 12px; background: #e7f4ee; color: var(--green); border-radius: 8px; }
+
+.policy-fields { display: grid; gap: 18px; border: 0; padding: 20px 0; min-width: 0; }
+.policy-fields legend { font-weight: 700; padding-top: 16px; }
+.policy-fields label { display: grid; gap: 8px; }
+.policy-fields input, .policy-fields textarea { width: 100%; font: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.policy-fields label span { font-size: 13px; color: var(--muted); }
+.policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+
 @media (max-width: 980px) {
+  .review-layout { grid-template-columns: minmax(0, 1fr); }
   .admin-shell {
     padding: 18px;
   }
@@ -420,6 +483,7 @@ th {
 }
 
 @media (max-width: 640px) {
+  .policy-grid { grid-template-columns: minmax(0, 1fr); }
   .login-panel {
     padding: 24px;
   }
