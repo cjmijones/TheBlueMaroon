@@ -325,14 +325,21 @@ def test_verify_mint_transaction_checks_chain_and_receipt(monkeypatch, chain, ma
         assert exc.value.status_code == expected
 
 
-def test_mark_asset_minted_allows_mint_failed_without_token_id(monkeypatch):
+def test_mark_asset_minted_allows_verified_mint_failed_without_token_id(monkeypatch):
     allow_creator_kyc(monkeypatch)
+    async def allow_action(*args):
+        return object()
+    async def verified_revert(*args):
+        raise HTTPException(400, {"code": "transaction_reverted", "message": "Mint transaction reverted"})
+    monkeypatch.setattr(routes_nfts, "require_creator_action_ready", allow_action)
+    monkeypatch.setattr(routes_nfts, "verify_mint_transaction", verified_revert)
     asset = _make_asset()
     db = FakeDB()
     db.asset = asset
     user = type("User", (), {"id": "user-1"})()
     payload = routes_nfts.MintedAssetIn(
         tx_hash="0x" + "b" * 64,
+        token_id="99",
         status="mint_failed",
     )
 
@@ -341,6 +348,32 @@ def test_mark_asset_minted_allows_mint_failed_without_token_id(monkeypatch):
     assert result["status"] == "mint_failed"
     assert result["token_id"] is None
     assert asset.status == "mint_failed"
+    assert asset.token_id is None
+
+
+@pytest.mark.parametrize("mode,expected", [("unrelated_revert", 400), ("succeeded", 409), ("paused", 503)])
+def test_mark_asset_minted_rejects_unverified_or_paused_mint_failed(monkeypatch, mode, expected):
+    allow_creator_kyc(monkeypatch)
+    async def allow_action(*args):
+        return object()
+    async def verify(*args):
+        if mode == "unrelated_revert":
+            raise HTTPException(400, "Reverted transaction does not match this mint")
+        return "42"
+    monkeypatch.setattr(routes_nfts, "require_creator_action_ready", allow_action)
+    monkeypatch.setattr(routes_nfts, "verify_mint_transaction", verify)
+    if mode == "paused":
+        def paused():
+            raise HTTPException(503, "Paused")
+        monkeypatch.setattr(routes_nfts, "require_chain_confirmations_available", paused)
+    db = FakeDB()
+    db.asset = _make_asset()
+    payload = routes_nfts.MintedAssetIn(tx_hash="0x" + "b" * 64, status="mint_failed")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes_nfts.mark_asset_minted(7, payload, db=db, user=type("User", (), {"id": "user-1"})()))
+    assert exc.value.status_code == expected
+    assert db.asset.status == "metadata_ready"
+    assert not db.committed
 
 
 def test_mark_asset_minted_rejects_when_kyc_is_not_clear(monkeypatch):

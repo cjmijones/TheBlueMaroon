@@ -106,3 +106,13 @@ def test_deadline_boundaries_exact_amounts_and_public_snapshot():
     assert terms_hash(terms) == terms_hash(dict(reversed(list(terms.items()))))
     assert terms_hash(terms) != terms_hash({**terms, "title": "Changed"})
     assert summary({**terms, "description": "x" * 500})["summary"] == "x" * 240
+
+
+def test_public_offering_returns_404_for_non_uuid_id():
+    import asyncio
+    from app.api.routes_offering_publications import public_offering
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(public_offering("not-a-uuid", db=None))
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Offering not found"

@@ -136,7 +136,9 @@ def normalize_decision(payload: dict, user_id: str, session_id: str) -> dict:
             return normalized
         scores.append(_screening_score(screening.get("score")))
     for identity in identities:
-        if not isinstance(identity, dict) or _status(identity.get("status")) != "approved":
+        if not isinstance(identity, dict):
+            raise ValueError("Invalid identity verification result")
+        if _status(identity.get("status")) != "approved":
             normalized["decision"] = "in_review"
             return normalized
     if settings.didit_environment == "sandbox":

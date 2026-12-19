@@ -55,28 +55,22 @@ export default function App() {
                 }
               />
 
-            {/* Protected branch – EVERYTHING nested under here requires auth */}
             <Route element={<PrivateAppLayout />}>
 
               <Route path="/dashboard" element={<LandingHome />} />
               <Route path="/offerings/drafts" element={<OfferingDrafts />} />
               <Route path="/creator-application" element={<CreatorApplication />} />
 
-              {/* Learn → Asset Detail (dynamic) */}
               <Route path="/asset/:id" element={<AssetDetail />} />
 
-              {/* ── Portfolio tracking ───────────────────────────── */}
               <Route path="/portfolio" element={<PortfolioDashboard />} />
               <Route path="/holding/:id" element={<HoldingDetailPage />}  />
               <Route path="/history" element={<TransactionHistory />} />
 
-              {/* 2️⃣  Old metrics dashboard preserved at /dashboard-home  */}
               <Route path="/dashboard-home" element={<TailwindHome />} />
-
 
               <Route path="/web3-commerce" element={<Web3Dashboard />} />
 
-              {/* Ui Elements */}
               <Route path="/alerts" element={<Alerts />} />
               <Route path="/avatars" element={<Avatars />} />
               <Route path="/badge" element={<Badges />} />
@@ -84,17 +78,14 @@ export default function App() {
               <Route path="/images" element={<Images />} />
               <Route path="/videos" element={<Videos />} />
 
-              {/* Charts */}
               <Route path="/line-chart" element={<LineChart />} />
-              <Route path="/bar-chart" element={<BarChart />} />            
+              <Route path="/bar-chart" element={<BarChart />} />
 
-              {/* Other private pages */}
               <Route path="/blank" element={<Blank />} />
               <Route path="/profile" element={<UserProfiles />} />
 
             </Route>
 
-            {/* Fallback Route */}
             <Route path="*" element={<NotFound />} />
 
           </Routes>

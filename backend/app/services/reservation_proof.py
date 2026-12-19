@@ -116,24 +116,44 @@ async def verify_reservation_transaction(record):
             receipt = await rpc("eth_getTransactionReceipt", [record.tx_hash])
             await require_finalized_receipt(rpc, receipt, record.tx_hash)
             transaction = await rpc("eth_getTransactionByHash", [record.tx_hash])
+            if not isinstance(transaction, dict) or not isinstance(transaction.get("input"), str) or not transaction["input"].startswith("0x"):
+                raise ValueError("Invalid transaction response")
             calldata = bytes.fromhex(transaction["input"][2:])
             target = intent["nft"] if record.phase == "approval" else intent["factory"]
-            bound = (transaction["hash"].lower() == record.tx_hash.lower()
-                     and transaction["from"].lower() == record.wallet_address.lower()
-                     and transaction["to"].lower() == target.lower()
-                     and block_number(transaction["nonce"]) == record.nonce)
+            tx_to = transaction.get("to")
+            bound = (
+                isinstance(tx_to, str)
+                and transaction["hash"].lower() == record.tx_hash.lower()
+                and transaction["from"].lower() == record.wallet_address.lower()
+                and tx_to.lower() == target.lower()
+                and block_number(transaction["nonce"]) == record.nonce
+            )
             if record.phase == "approval":
-                approved, token_id = decode(["address", "uint256"], calldata[4:])
-                bound = (bound and calldata[:4] == APPROVE_SELECTOR
-                         and approved.lower() == intent["predicted_vault"].lower()
-                         and token_id == intent["token_id"])
+                if bound and calldata[:4] == APPROVE_SELECTOR:
+                    try:
+                        approved, token_id = decode(["address", "uint256"], calldata[4:])
+                        bound = approved.lower() == intent["predicted_vault"].lower() and token_id == intent["token_id"]
+                    except (DecodingError, ValueError, IndexError):
+                        bound = False
+                else:
+                    bound = False
             elif record.phase == "deployment":
-                nft, token_id, shares, name, symbol = decode(
-                    ["address", "uint256", "uint256", "string", "string"], calldata[4:],
-                )
-                bound = (bound and calldata[:4] == CREATE_VAULT_SELECTOR
-                         and nft.lower() == intent["nft"].lower() and token_id == intent["token_id"]
-                         and shares == intent["shares"] and name == intent["name"] and symbol == intent["symbol"])
+                if bound and calldata[:4] == CREATE_VAULT_SELECTOR:
+                    try:
+                        nft, token_id, shares, name, symbol = decode(
+                            ["address", "uint256", "uint256", "string", "string"], calldata[4:],
+                        )
+                        bound = (
+                            nft.lower() == intent["nft"].lower()
+                            and token_id == intent["token_id"]
+                            and shares == intent["shares"]
+                            and name == intent["name"]
+                            and symbol == intent["symbol"]
+                        )
+                    except (DecodingError, ValueError, IndexError):
+                        bound = False
+                else:
+                    bound = False
             else:
                 raise ValueError("Unsupported reservation phase")
             predicted = await _prediction(rpc, intent, record.wallet_address, receipt["blockNumber"])

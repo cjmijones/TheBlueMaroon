@@ -64,7 +64,7 @@ async function runChecks() {
     ["catalog loads anonymously while auth remains unresolved", "/explore", async (requests) => {
       await waitFor("catalog item", () => document.getElementById("root")?.textContent?.includes("Planned episode"));
       const screen = document.getElementById("root")!.textContent!;
-      assert(screen.includes("funding not open") && screen.includes("12.34%") && screen.includes("1000.000000000000000001"), "Catalog omitted proposed terms or closed funding");
+      assert(screen.includes("funding not open") && screen.includes("12.34%") && screen.includes("1000.000000000000000001") && screen.includes("business creator") && screen.includes("Published:"), "Catalog omitted proposed terms, creator type, publication time, or closed funding");
       assert(!screen.includes("PRIVATE-DO-NOT-SHOW"), "Catalog rendered a private field");
       assert(requests.length > 0 && requests.every((request) => !request.headers.has("Authorization") && request.credentials === "omit" && request.cache === "no-store"), "Public request carried credentials or allowed browser caching");
     }],

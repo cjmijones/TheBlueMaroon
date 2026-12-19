@@ -24,15 +24,9 @@ class FractionalCreate(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ──────────────────────────────── finalize draft ──────────────────────────────
 class FractionalFinalize(BaseModel):
-    """
-    Body of PATCH /fractional/{vault}
-
-    Contains only data that becomes known *after* the on-chain tx is mined.
-    """
     tx_hash: str = Field(
         ...,
-        pattern=r"^0x[a-fA-F0-9]{64}$",   # 32-byte hex
+        pattern=r"^0x[a-fA-F0-9]{64}$",
         description="Transaction hash of VaultFactory.createVault",
     )

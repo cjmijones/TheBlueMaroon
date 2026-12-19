@@ -32,9 +32,12 @@ def provider(monkeypatch, phase="approval", scenario="confirmed"):
         receipt["logs"] = [{"address": FACTORY, "topics": [VAULT_CREATED, "0x" + encode(["address"], [VAULT]).hex(), "0x" + encode(["address"], [NFT]).hex(), "0x" + encode(["uint256"], [7]).hex()], "data": "0x" + encode(["uint256", "address"], [100, WALLET]).hex()}]
     if scenario == "wrong_sender": transaction["from"] = NFT
     if scenario == "wrong_target": transaction["to"] = WALLET
+    if scenario == "contract_creation": transaction["to"] = None
     if scenario == "wrong_hash": transaction["hash"] = "0x" + "c" * 64
     if scenario == "wrong_nonce": transaction["nonce"] = "0xa"
     if scenario == "wrong_call": transaction["input"] = "0x" + (b"\x00" * 4 + calldata[4:]).hex()
+    if scenario == "short_calldata": transaction["input"] = "0x"
+    if scenario == "wrong_selector_short": transaction["input"] = "0xdeadbeef"
     if scenario == "wrong_event" and phase == "deployment": receipt["logs"] = []
     real_client = httpx.AsyncClient
 
@@ -69,6 +72,15 @@ def test_proof_binds_phase_transaction_and_finality(monkeypatch, phase, scenario
     else:
         with pytest.raises(HTTPException):
             asyncio.run(reservation_proof.verify_reservation_transaction(record))
+
+
+@pytest.mark.parametrize("phase", ["approval", "deployment"])
+@pytest.mark.parametrize("scenario", ["short_calldata", "wrong_selector_short", "contract_creation"])
+def test_mismatched_calldata_and_missing_target_return_400_not_503(monkeypatch, phase, scenario):
+    record = provider(monkeypatch, phase, scenario)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(reservation_proof.verify_reservation_transaction(record))
+    assert error.value.status_code == 400
 
 
 def test_deployment_requires_matching_creation_event(monkeypatch):

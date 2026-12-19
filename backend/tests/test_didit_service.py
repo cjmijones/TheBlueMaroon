@@ -137,6 +137,7 @@ def test_v3_approved_result_requires_a_valid_aml_score(score):
 @pytest.mark.parametrize("key,value", [
     ("aml_screenings", None), ("aml_screenings", []), ("aml_screenings", {}),
     ("aml_screenings", [None]), ("id_verifications", []), ("id_verifications", None),
+    ("id_verifications", [None]), ("id_verifications", ["bad"]),
     ("vendor_data", "other-user"), ("workflow_id", "bad"),
     ("session_id", "99999999-2222-4333-8444-555555555555"),
     ("session_kind", "business"), ("environment", "sandbox"),

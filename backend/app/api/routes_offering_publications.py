@@ -160,8 +160,12 @@ async def public_offerings(limit: int = Query(default=12, ge=1, le=100), offset:
 
 
 @router.get("/public/offerings/{offering_id}", response_model=PublicDetail)
-async def public_offering(offering_id: UUID, db: AsyncSession = Depends(get_db)):
-    publication = (await db.execute(select(OfferingPublication).where(OfferingPublication.id == str(offering_id), *visibility_conditions()))).scalar_one_or_none()
+async def public_offering(offering_id: str, db: AsyncSession = Depends(get_db)):
+    try:
+        normalized_id = str(UUID(offering_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Offering not found") from None
+    publication = (await db.execute(select(OfferingPublication).where(OfferingPublication.id == normalized_id, *visibility_conditions()))).scalar_one_or_none()
     if publication is None:
         raise HTTPException(status_code=404, detail="Offering not found")
     return {**publication.terms, "terms_hash": publication.terms_hash}

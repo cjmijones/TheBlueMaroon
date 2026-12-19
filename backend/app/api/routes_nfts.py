@@ -222,7 +222,7 @@ async def mark_asset_minted(
             return {"id": app_asset.id, "status": "minted", "mint_tx_hash": app_asset.mint_tx_hash, "token_id": app_asset.token_id}
         raise HTTPException(status_code=409, detail="Asset is already minted")
     reject_legacy_confirmation()
-    if payload.status == "minted":
+    if payload.status in ("minted", "mint_failed"):
         require_chain_confirmations_available()
     for existing, supplied in (
         (app_asset.chain_id, payload.chain_id),
@@ -236,7 +236,7 @@ async def mark_asset_minted(
     else:
         await require_creator_kyc_ready(db, user.id)
     next_status = payload.status
-    token_id = payload.token_id
+    token_id = None
     pending = False
     if payload.status == "minted":
         await require_creator_action_ready(db, user.id, app_asset.owner_wallet_address)
@@ -246,6 +246,18 @@ async def mark_asset_minted(
             pending = True
             next_status = "mint_submitted"
             token_id = None
+    elif payload.status == "mint_failed":
+        await require_creator_action_ready(db, user.id, app_asset.owner_wallet_address)
+        try:
+            await verify_mint_transaction(app_asset, payload)
+        except ChainPending:
+            pending = True
+            next_status = "mint_submitted"
+        except HTTPException as exc:
+            if not (exc.status_code == 400 and isinstance(exc.detail, dict) and exc.detail.get("code") == "transaction_reverted"):
+                raise
+        else:
+            raise HTTPException(409, "Mint transaction succeeded on-chain")
 
     app_asset.status = next_status
     app_asset.mint_tx_hash = payload.tx_hash.lower()
