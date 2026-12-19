@@ -1,6 +1,11 @@
 .git
 .gitignore
 .dockerignore
+.agent
+.agents
+.codex
+.tmp-appdata
+.tmp-localappdata
 
 node_modules
 frontend/node_modules
@@ -19,8 +24,16 @@ cache
 coverage
 
 .env
+.env.*
 backend/.env
+backend/.env.*
+backend/.env_copy
+backend/ops/.env
+frontend/.env
+frontend/.env.*
 admin/.env
+admin/.env.*
+scripts/.env
 
 *.log
 backend/*.log

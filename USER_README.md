@@ -267,32 +267,47 @@ After deployment, copy the printed addresses into both backend and frontend env 
 
 ## Docker Workflow
 
-Start the stack:
+First copy the templates if you are setting up a fresh machine:
 
-```powershell
-cd backend\ops
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+
+Start the core stack (`app`, `admin`, `migrate`, `postgres`, `redis`) from `backend/ops` (use `docker compose` or `docker-compose`, depending on your Docker installation):
+
+```bash
+cd backend/ops
 docker compose --env-file ../../frontend/.env up --build
 ```
 
-Compose reads the frontend's public `VITE_` settings as build arguments; the app and migration service use the same image configuration. The Supabase URL and publishable key are required at build time, and changing them requires rebuilding the image. Never use a Supabase secret or service-role key in a `VITE_` variable or Docker build argument: frontend values are visible to browser users. The frontend `.env` is excluded from the Docker build context. Other environments can supply the same public variables through their build environment instead of this local file.
+To include the optional observability stack (`prometheus`, `grafana`, `loki`, `promtail` — note `promtail` mounts Linux `/etc/machine-id`):
+
+```bash
+cd backend/ops
+docker compose --env-file ../../frontend/.env --profile observability up --build
+```
+
+Compose reads the frontend's public `VITE_` settings as build arguments for `app` (and passes only the public Supabase `VITE_` variables to `admin`, never `backend/.env`). The Supabase URL and publishable key are required at build time, and changing them requires rebuilding the image. Never use a Supabase secret or service-role key in a `VITE_` variable or Docker build argument: frontend values are visible to browser users. `frontend/.env` and `backend/.env` are excluded from the Docker build context via `.dockerignore`. Other environments can supply the same public variables through their build environment instead of this local file.
 
 The root `Dockerfile` is a two-stage build:
 
-1. `frontend-build`: installs frontend dependencies, runs `npm run build`, and produces `frontend/dist`.
-2. `backend-build`: installs Python dependencies from the root `requirements.txt`, copies `backend/app`, copies the built SPA into `/app/frontend/dist`, exposes port `8000`, and runs Uvicorn.
+1. `frontend-build` (`node:22-alpine`): installs frontend dependencies with `npm ci --legacy-peer-deps`, injects public `VITE_*` build arguments (with `VITE_API_DEV_URL=""` so the Docker SPA calls same-origin `/api`), runs `npm run build`, and produces `frontend/dist`.
+2. `backend-build` (`python:3.12-slim`): installs Python dependencies from the root `requirements.txt`, copies `backend/app` and Alembic files, creates `/app/media`, copies the built SPA into `/app/frontend/dist`, exposes port `8000`, and runs Uvicorn.
 
-The compose file starts:
+The compose file defines:
 
-| Compose service | Purpose |
-| --- | --- |
-| `app` | Combined FastAPI + compiled React SPA. |
-| `migrate` | One-shot Alembic migration service. Runs before `app`. |
-| `postgres` | Local Postgres database. |
-| `redis` | SIWE nonce cache. |
-| `prometheus` | Metrics scraper. |
-| `grafana` | Dashboard UI. |
-| `loki` | Log storage. |
-| `promtail` | Log shipper. |
+| Compose service | Profile | Purpose |
+| --- | --- | --- |
+| `app` | default | Combined FastAPI + compiled React SPA (`http://localhost:8000`). |
+| `admin` | default | Admin portal Vite server (`http://localhost:5174`), proxying `/api` to `app:8000`. |
+| `migrate` | default | One-shot Alembic migration service. Runs against local `postgres` before `app`. |
+| `postgres` | default | Local Postgres 16 database, published on loopback `127.0.0.1:5432` (`POSTGRES_HOST_PORT`). |
+| `redis` | default | SIWE nonce cache, published on loopback `127.0.0.1:6379` (`REDIS_HOST_PORT`). |
+| `prometheus` | `observability` | Metrics scraper (`http://localhost:9090`). |
+| `grafana` | `observability` | Dashboard UI (`http://localhost:3000`). |
+| `loki` | `observability` | Log storage (`http://localhost:3100`). |
+| `promtail` | `observability` | Log shipper (Linux host log mounts). |
 
 Open the app at:
 
@@ -308,11 +323,12 @@ http://localhost:8000/api/health
 
 Docker watch-outs:
 
-- The compose file now includes a `migrate` service that runs `alembic upgrade head` after Postgres is healthy and before the app starts. It sets `MIGRATION_DATABASE_URL` from the compose Postgres env values so it does not accidentally migrate a remote `SYNC_DATABASE_URL`.
-- `backend/prometheus.yml` targets `app:8000`, matching the compose service name.
-- Postgres is not published to the host. Add `5432:5432` if you want host tools to connect to the compose DB.
-- Postgres, Redis, and the app have basic healthchecks. `depends_on` now waits for Postgres/Redis health and migration completion.
-- Uploaded NFT metadata/images are written to a container filesystem path (`media/nfts`). That is ephemeral unless you mount a volume or move uploads to object storage/IPFS.
+- Both `migrate` and `app` build their Postgres connection string inside the container from `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` (defaulting to `postgres` / `postgres` / `bluemaroon`), and `app` overrides `REDIS_URL=redis://redis:6379/0` and `NEON_DATABASE_URL=""`. This lets `backend/.env` keep host split-dev URLs without breaking Docker or accidentally migrating a remote Neon database.
+- `backend/prometheus.yml` targets `app:8000`, matching the compose service name, and `app` includes `"app"` in `ALLOWED_HOSTS`.
+- Postgres and Redis are bound to `127.0.0.1` only (`POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`), so host tools and split-dev processes can reach them without exposing them to the network.
+- Postgres, Redis, and `app` have healthchecks. `depends_on` waits for Postgres/Redis health and migration completion.
+- Uploaded NFT metadata/images in `/app/media` are persisted in the named `media-data` volume for local Docker runs (object storage/IPFS is still recommended for production).
+- Hardcoded container and network names are avoided so multiple checkouts or isolated smoke projects can run side by side.
 - A root `.dockerignore` keeps local dependencies, build outputs, logs, and env files out of the Docker build context.
 
 ## Backend Architecture

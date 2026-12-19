@@ -1,16 +1,39 @@
+x-app-build: &app-build
+  context: ../../
+  dockerfile: Dockerfile
+  args:
+    VITE_SUPABASE_URL: "${VITE_SUPABASE_URL:-}"
+    VITE_SUPABASE_PUBLISHABLE_KEY: "${VITE_SUPABASE_PUBLISHABLE_KEY:-}"
+    VITE_API_DEV_URL: ""
+    VITE_WC_PROJECT_ID: "${VITE_WC_PROJECT_ID:-}"
+    VITE_ALCHEMY_SEPOLIA: "${VITE_ALCHEMY_SEPOLIA:-}"
+    VITE_ALCHEMY_MAINNET: "${VITE_ALCHEMY_MAINNET:-}"
+    VITE_NFT_SEPOLIA: "${VITE_NFT_SEPOLIA:-}"
+    VITE_FACTORY_SEPOLIA: "${VITE_FACTORY_SEPOLIA:-}"
+    VITE_VAULT_IMPL_SEPOLIA: "${VITE_VAULT_IMPL_SEPOLIA:-}"
+    VITE_NFT_MAINNET: "${VITE_NFT_MAINNET:-}"
+    VITE_FACTORY_MAINNET: "${VITE_FACTORY_MAINNET:-}"
+    VITE_VAULT_IMPL_MAINNET: "${VITE_VAULT_IMPL_MAINNET:-}"
+
 services:
   app:
     image: blue-maroon-app:local
-    build:
-      context: ../../
-      dockerfile: Dockerfile
+    build: *app-build
     env_file:
       - ../.env
     environment:
       ENV_TYPE: docker
       NEON_DATABASE_URL: ""
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_HOSTS: '["localhost","127.0.0.1","app"]'
+    command:
+      - sh
+      - -c
+      - 'DATABASE_URL="postgresql+asyncpg://$${POSTGRES_USER:-postgres}:$${POSTGRES_PASSWORD:-postgres}@postgres:5432/$${POSTGRES_DB:-bluemaroon}" exec uvicorn app.main:app --host 0.0.0.0 --port 8000'
     ports:
-      - "8000:8000"
+      - "${APP_HOST_PORT:-8000}:8000"
+    volumes:
+      - media-data:/app/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,21 +53,19 @@ services:
     build:
       context: ../../
       dockerfile: admin/Dockerfile
-    env_file:
-      - ../.env
     environment:
+      VITE_SUPABASE_URL: "${VITE_SUPABASE_URL:-}"
+      VITE_SUPABASE_PUBLISHABLE_KEY: "${VITE_SUPABASE_PUBLISHABLE_KEY:-}"
       VITE_API_PROXY_TARGET: http://app:8000
     ports:
-      - "5174:5174"
+      - "${ADMIN_HOST_PORT:-5174}:5174"
     depends_on:
       app:
         condition: service_healthy
 
   migrate:
     image: blue-maroon-app:local
-    build:
-      context: ../../
-      dockerfile: Dockerfile
+    build: *app-build
     env_file:
       - ../.env
     command: ["sh", "-c", "MIGRATION_DATABASE_URL=postgresql://$${POSTGRES_USER:-postgres}:$${POSTGRES_PASSWORD:-postgres}@postgres:5432/$${POSTGRES_DB:-bluemaroon} alembic upgrade head"]
@@ -56,6 +77,8 @@ services:
     image: postgres:16-alpine
     env_file:
       - ../.env
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -66,10 +89,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: blue-maroon-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -80,6 +102,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.52.0
+    profiles: ["observability"]
     volumes:
       - ../prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
@@ -87,6 +110,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.0.0
+    profiles: ["observability"]
     ports:
       - "3000:3000"
     environment:
@@ -97,6 +121,7 @@ services:
 
   loki:
     image: grafana/loki:3.0.0
+    profiles: ["observability"]
     command: -config.file=/etc/loki/local-config.yaml
     ports:
       - "3100:3100"
@@ -106,18 +131,16 @@ services:
 
   promtail:
     image: grafana/promtail:3.0.0
+    profiles: ["observability"]
     command: -config.file=/etc/promtail/promtail-config.yaml
     volumes:
       - ../promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
       - /var/log:/var/log
       - /etc/machine-id:/etc/machine-id:ro
 
-networks:
-  default:
-    name: blue-maroon-net
-
 volumes:
   pgdata:
+  media-data:
   grafana-data:
   loki-data:
   redis-data:
